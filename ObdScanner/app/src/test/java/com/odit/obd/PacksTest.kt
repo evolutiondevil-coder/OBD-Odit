@@ -5,6 +5,7 @@ import com.odit.obd.data.DirPackSource
 import com.odit.obd.data.PackUpdater
 import com.odit.obd.net.HttpClient
 import com.odit.obd.obd.Brand
+import com.odit.obd.obd.Dtc
 import com.odit.obd.obd.DtcDatabase
 import com.odit.obd.uds.ModuleCatalog
 import kotlinx.coroutines.runBlocking
@@ -70,6 +71,23 @@ class PacksTest {
         DtcDatabase.currentMake = "Toyota"
         assertTrue(DtcDatabase.describe("P1450").startsWith("Код на производителя"))
         assertTrue(DtcDatabase.describe("P1349").contains("VVT"))
+    }
+
+    @Test
+    fun vwGroupPackCoversTheWholeGroup() {
+        DataPacks.load(source)
+        for (make in listOf("Volkswagen", "Audi", "Škoda", "SEAT", "Cupra")) {
+            DtcDatabase.currentMake = make
+            assertTrue(make, DtcDatabase.describe("P1570").contains("имобилайзер"))
+            assertTrue(DtcDatabase.lookup("P1570").source!!.contains("VW група"))
+        }
+        DtcDatabase.currentMake = "Volkswagen"
+        // A code read from an old K-line unit as VW's 5-digit number (17978 = P1570).
+        assertTrue(Dtc.fromVag(17978).description.contains("имобилайзер"))
+        assertTrue(DtcDatabase.describe("P1602").contains("клема 30"))
+        // Not for other makes.
+        DtcDatabase.currentMake = "Ford"
+        assertFalse(DtcDatabase.describe("P1570").contains("имобилайзер"))
     }
 
     @Test

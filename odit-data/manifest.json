@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "updated": "2026-11-11",
+ "updated": "2026-11-26",
  "packs": [
   {
    "id": "dtc-ford",
@@ -70,6 +70,21 @@
    "makes": [
     "Toyota",
     "Lexus"
+   ]
+  },
+  {
+   "id": "dtc-vag",
+   "version": 1,
+   "file": "packs/dtc-vag.json",
+   "bytes": 67833,
+   "sha256": "2234a7e34733986f7f85ae638282b1cc61acc7072db633ef27fb551969ec0e01",
+   "title": "Кодове на производителя: VW група (VW, Audi, Škoda, SEAT, Cupra)",
+   "makes": [
+    "Volkswagen",
+    "Audi",
+    "Škoda",
+    "SEAT",
+    "Cupra"
    ]
   },
   {
