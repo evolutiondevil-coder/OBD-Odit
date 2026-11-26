@@ -73,7 +73,7 @@ class PackUpdater(
 
     companion object {
         /** Packs are published from the main branch of the app's repository. */
-        const val BASE_URL = "https://raw.githubusercontent.com/evolutiondevil-coder/SDI---Odit/main/odit-data/"
+        const val BASE_URL = "https://raw.githubusercontent.com/evolutiondevil-coder/OBD-Odit/main/odit-data/"
 
         fun sha256(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 

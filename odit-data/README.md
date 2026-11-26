@@ -7,7 +7,7 @@
   „Онлайн помощ“, има интернет и в `manifest.json` има по-нова версия.
 
 Адрес, от който приложението чете:
-`https://raw.githubusercontent.com/evolutiondevil-coder/SDI---Odit/main/odit-data/manifest.json`
+`https://raw.githubusercontent.com/evolutiondevil-coder/OBD-Odit/main/odit-data/manifest.json`
 
 ## Структура
 
