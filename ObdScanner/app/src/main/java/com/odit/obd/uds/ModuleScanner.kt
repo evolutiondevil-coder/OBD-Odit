@@ -148,13 +148,19 @@ class ModuleScanner(private val s: ObdSession) {
             prepare()
             for (m in modules) {
                 currentCoroutineContext().ensureActive()
-                val result = clearOne(m)
+                var result = clearOne(m)
                 // Many modules need a moment (some restart) before they answer again.
                 delay(400)
                 var again = probe(m.tx, m.rx, m.catalogName, brand)
-                if (again == null) {
+                if (again == null || again.readError != null) {
                     delay(1_200)
-                    again = probe(m.tx, m.rx, m.catalogName, brand)
+                    again = probe(m.tx, m.rx, m.catalogName, brand) ?: again
+                }
+                // Real Clio IV log: the cluster and another module cleared without a reply in time; the
+                // codes read again afterwards were gone. The fresh read is what counts.
+                if (!result.ok && result.message == NO_ANSWER && again != null && again.readError == null) {
+                    val before = m.dtcs.map { it.displayCode }.toSet()
+                    if (again.dtcs.none { it.displayCode in before }) result = ClearResult(true, "Изтрито (потвърдено с повторно четене)")
                 }
                 out += result to again
             }
@@ -213,6 +219,16 @@ class ModuleScanner(private val s: ObdSession) {
         var reply = s.rawRequest(hex, 2_500)
         countBusErrors(reply.error)
         var msgs = ownFirst(relevant(reply.messages, sid))
+
+        // 0x21 = "busy, repeat the request" (real Clio IV log: a module right after clearing).
+        var tries = 0
+        while (msgs.isNotEmpty() && msgs.all { isNrc(it, 0x21) } && tries < 3) {
+            tries++
+            s.pause(600)
+            reply = s.rawRequest(hex, 2_500)
+            countBusErrors(reply.error)
+            msgs = ownFirst(relevant(reply.messages, sid))
+        }
 
         // 0x78 = "response pending": the module needs more time.
         if (msgs.isNotEmpty() && msgs.all { isNrc(it, 0x78) }) {
@@ -361,7 +377,13 @@ class ModuleScanner(private val s: ObdSession) {
             val r = exchange(m.tx, "14FF00", 0x14)
             return clearResult(r)
         }
-        var r = exchange(m.tx, "14FFFFFF", 0x14)
+        // Clearing writes to the module's memory: give it about a second to answer, not 130 ms.
+        cmd("ATSTFF")
+        var r = try {
+            exchange(m.tx, "14FFFFFF", 0x14)
+        } finally {
+            cmd("ATST20")
+        }
         val nrc = nrcOf(r)
         if (nrc == 0x22 || nrc == 0x7E || nrc == 0x7F) {
             // Some modules only accept clearing in the extended diagnostic session.
@@ -375,7 +397,7 @@ class ModuleScanner(private val s: ObdSession) {
     private fun clearResult(r: EcuMessage?): ClearResult {
         val nrc = nrcOf(r)
         return when {
-            r == null -> ClearResult(false, "Няма отговор от модула")
+            r == null -> ClearResult(false, NO_ANSWER)
             nrc == null -> ClearResult(true, "Изтрито")
             nrc == 0x22 -> ClearResult(false, "Отказано: условията не са изпълнени (изгасете двигателя; възможно е и грешката още да е активна)")
             nrc == 0x33 -> ClearResult(false, "Отказано: модулът изисква защитен достъп")
@@ -384,6 +406,8 @@ class ModuleScanner(private val s: ObdSession) {
     }
 
     companion object {
+        const val NO_ANSWER = "Няма отговор от модула"
+
         fun parseUds(data: IntArray): List<Dtc> {
             val list = mutableListOf<Dtc>()
             var i = 3

@@ -9,6 +9,9 @@ import com.odit.obd.obd.KLineSupport
 import com.odit.obd.obd.ObdSession
 import com.odit.obd.obd.VehicleNotRespondingException
 import com.odit.obd.sim.ReplayTransport
+import com.odit.obd.obd.Brand
+import com.odit.obd.uds.DiagType
+import com.odit.obd.uds.FoundModule
 import com.odit.obd.uds.ModuleScanner
 import com.odit.obd.vin.VinParser
 import com.odit.obd.vin.VinReader
@@ -167,5 +170,30 @@ class RealLogsTest {
             18DAF110 2C 26 10 01 40 21 11 01
             18DAF110 2D 40 21 12 01 40 55 55
         """
+    }
+
+    /**
+     * Renault Clio IV (version 2.1 log). The cluster (743) and module 74D did not answer "clear" within
+     * the 130 ms the scan allows, so 2.1 reported "Няма отговор" — yet reading them again showed every
+     * code only as "not tested since clearing" (status 10): they had been cleared. 74D also said "busy,
+     * repeat" (7F 19 21) right after.
+     */
+    @Test
+    fun clio4ClearWithoutAnswerIsCheckedByReadingAgain() = runBlocking {
+        val s = replay("renault-clio4-module-clear.txt")
+        s.connectVehicle(ObdProtocol.CAN_11_500) {}
+        fun uds(vararg codes: Int) = ModuleScanner.parseUds(intArrayOf(0x59, 0x02, 0xFF) + codes)
+        val cluster = FoundModule(0x743, 0x763, false, "763", "Табло", null, DiagType.UDS, uds(0x94, 0x08, 0x11, 0x20), null)
+        val other = FoundModule(
+            0x74D, 0x76D, false, "76D", null, null, DiagType.UDS,
+            uds(0x92, 0x11, 0x11, 0xA8, 0x92, 0x11, 0x13, 0x08, 0x92, 0x66, 0x81, 0x20, 0x92, 0x67, 0x67, 0x28), null,
+        )
+        assertEquals(1, cluster.dtcs.size)
+        assertEquals(4, other.dtcs.size)
+        val results = ModuleScanner(s).clear(listOf(cluster, other), Brand.OTHER)
+        for ((r, again) in results) {
+            assertTrue(r.message, r.ok)
+            assertTrue(again != null && again.readError == null && again.dtcs.isEmpty())
+        }
     }
 }
