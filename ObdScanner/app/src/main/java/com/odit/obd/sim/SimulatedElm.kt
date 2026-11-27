@@ -27,6 +27,11 @@ class SimulatedElm(
     private val timeScale: Double = 1.0,
     /** Clock of the car (the app passes the one it gives the session, so UI tests share virtual time). */
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * The engine (7E0) needs ~400 ms for its code list, like the real Clio IV: with a shorter
+     * AT ST the answer comes while the next address is being asked.
+     */
+    private val slowEngine: Boolean = false,
 ) : ObdTransport {
 
     /** Car for a demo scenario. */
@@ -185,8 +190,9 @@ class SimulatedElm(
                 return target
             }
             '3', '4' -> {
-                // Sending the address byte at 5 baud alone takes 2 s; no answer at all ends after ~2.55 s.
-                pendingDelayMs = 2_550
+                // Sending the address byte at 5 baud alone takes 2 s; when nobody answers, the request that
+                // started the wake-up fails after ~2.96 s (real Golf IV logs).
+                pendingDelayMs = 2_960
                 val iso8 = iso8Unit()
                 val (addr, unit) = when {
                     initAddress == 0x33 && iso8 != null -> iso8
@@ -198,8 +204,8 @@ class SimulatedElm(
                 pendingDelayMs = 2_300
                 lastKeyWords = unit.keyWords.takeUnless { unit.kw1281 } ?: (0x01 to 0x8A)
                 // KW1281 sends a data block where the ELM327 waits for the inverted address; the adapter
-                // gives up later than when nobody answers (2.7–3.0 s in the real Golf IV logs).
-                if (unit.kw1281) return null.also { pendingDelayMs = 2_900 }
+                // gives up sooner than when nobody answers (2.65–2.8 s in the real Golf IV logs).
+                if (unit.kw1281) return null.also { pendingDelayMs = 2_700 }
                 if (selected == '4' && keyWordCheck && unit.keyWords.second != 0x8F) return null
                 if (selected == '3' && keyWordCheck && unit.keyWords != (0x08 to 0x08) && unit.keyWords != (0x94 to 0x94)) return null
                 return addr
@@ -370,6 +376,10 @@ class SimulatedElm(
             selected = c.last()
             listOf("OK")
         }
+        c.startsWith("ST") && c.length == 4 && c.substring(2).all { it in "0123456789ABCDEF" } -> {
+            stMs = c.substring(2).toInt(16) * 4
+            listOf("OK")
+        }
         c.startsWith("FCSH") -> { fcHeader = c.substring(4).toIntOrNull(16); listOf("OK") }
         c.startsWith("FCSM") -> { fcManual = c.endsWith("1"); listOf("OK") }
         c.startsWith("SH") -> {
@@ -411,6 +421,9 @@ class SimulatedElm(
             if (carProtocol in "345") prefix += "BUS INIT: ...OK"
             detected = true
         }
+        // A late answer from the previous request comes before anything this request brings.
+        val late = lateAnswer
+        lateAnswer = null
         val answers: List<Pair<Int, IntArray>> = when {
             carProtocol == '6' && header == 0x7DF -> obdFunctional(req)
             carProtocol == '6' -> physical(header, req)
@@ -419,8 +432,9 @@ class SimulatedElm(
             carProtocol in "345" && (header shr 16) == 0x81 -> emptyList()
             else -> obdFunctional(req)
         }
-        if (answers.isEmpty()) return prefix + "NO DATA"
         val lines = mutableListOf<String>()
+        if (late != null) lines += isoTp(late.second, late.third, late.first)
+        if (answers.isEmpty()) return prefix + lines.ifEmpty { listOf("NO DATA") }
         for ((rx, payload) in answers) {
             val frames = format(rx, payload)
             // ISO-TP: after its first frame a module waits for flow control at its own request id. The
@@ -559,6 +573,23 @@ class SimulatedElm(
         else -> emptyList()
     }
 
+    /** A slow module's answer (tx, rx, payload) that arrives during the next request. */
+    private var lateAnswer: Triple<Int, Int, IntArray>? = null
+
+    /** Request timeout set by AT ST, in ms. */
+    private var stMs = 200
+
+    /** A module's (possibly multi-frame) answer, cut after the first frame if flow control misses [tx]. */
+    private fun isoTp(rx: Int, payload: IntArray, tx: Int): List<String> {
+        val frames = format(rx, payload)
+        val fcTo = if (fcManual) fcHeader else rx - 8
+        if (payload.size > 7 && headers && fcTo != tx) {
+            moduleBusyUntil[tx] = now() + (1_000 * timeScale).toLong()
+            return frames.take(1)
+        }
+        return frames
+    }
+
     /** Flow control settings (AT FC SH / AT FC SM). */
     private var fcManual = false
     private var fcHeader: Int? = null
@@ -570,6 +601,14 @@ class SimulatedElm(
     private fun physical(tx: Int, req: IntArray): List<Pair<Int, IntArray>> {
         val m = modules[tx] ?: return emptyList()
         if ((moduleBusyUntil[tx] ?: 0L) > now()) return emptyList()
+        if (slowEngine && tx == 0x7E0 && stMs < 400 && req[0] == 0x19) {
+            physicalAnswer(m, tx, req)?.let { lateAnswer = Triple(tx, m.rx, it) }
+            return emptyList()
+        }
+        return listOfNotNull(physicalAnswer(m, tx, req)?.let { m.rx to it })
+    }
+
+    private fun physicalAnswer(m: Module, tx: Int, req: IntArray): IntArray? {
         val sid = req[0]
         val answer: IntArray = when {
             sid == 0x19 && m.uds && req.size >= 3 && req[1] == 0x02 -> {
@@ -609,10 +648,10 @@ class SimulatedElm(
                 m.vin?.let { intArrayOf(0x5A, 0x90) + it.map { c -> c.code }.toIntArray() } ?: intArrayOf(0x7F, 0x1A, 0x31)
             sid == 0x1A && m.kwp -> intArrayOf(0x5A, 0x9B) + m.name.map { it.code }.toIntArray()
             sid == 0x22 -> intArrayOf(0x7F, 0x22, 0x31)
-            tx == 0x7E0 -> engine(req) ?: return emptyList()
+            tx == 0x7E0 -> engine(req) ?: return null
             else -> intArrayOf(0x7F, sid, 0x11)
         }
-        return listOf(m.rx to answer)
+        return answer
     }
 
     // ------------------------------------------------------------- formatting

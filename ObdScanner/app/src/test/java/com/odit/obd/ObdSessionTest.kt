@@ -205,6 +205,27 @@ class ObdSessionTest {
         assertEquals(ModuleCatalog.quickList(Brand.VAG).size, sent.count { it == "1902FF" })
     }
 
+    /**
+     * Real Clio IV log (1.7): the engine needs ~400 ms for its code list, so its answer arrived while
+     * 7E1 was asked, flow control went to 7E1 and only the first frame came. The late answer is
+     * recognised and the engine asked again with time to answer: its whole list is read.
+     */
+    @Test
+    fun slowEngineIsAskedAgain() = runBlocking {
+        val log = CommLog()
+        val s = ObdSession(Elm327(SimulatedElm(carProtocol = '6', slowEngine = true), log), log)
+        s.initAdapter()
+        s.connectVehicle(null) {}
+        val found = ModuleScanner(s).scan(false, Brand.VAG, { _, _, _ -> }, {})
+        val engine = found.single { it.responseHeader == "7E8" }
+        assertEquals(0x7E0, engine.tx)
+        assertNull(engine.readError)
+        assertEquals(setOf("P0301", "P0171"), engine.dtcs.map { it.code }.toSet())
+        // The gearbox at 7E1, asked while the late answer came, is still found on its own.
+        assertTrue(found.any { it.responseHeader == "7E9" && it.dtcs.single().code == "P0741" })
+        assertTrue(log.entries().any { it.dir == CommLog.Dir.NOTE && it.text.contains("отговори късно") })
+    }
+
     @Test
     fun moduleClearUsesExtendedSessionWhenNeeded() = runBlocking {
         val (s, _) = connected()

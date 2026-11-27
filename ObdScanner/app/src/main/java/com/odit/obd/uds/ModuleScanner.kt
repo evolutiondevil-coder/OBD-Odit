@@ -96,8 +96,29 @@ class ModuleScanner(private val s: ObdSession) {
                 for ((i, a) in list.withIndex()) {
                     currentCoroutineContext().ensureActive()
                     onProgress(i, list.size, "0x%03X".format(a.tx))
-                    val m = probe(a.tx, a.rx, a.name, brand) ?: continue
-                    if (found.none { it.responseHeader == m.responseHeader }) {
+                    strays.clear()
+                    val m = probe(a.tx, a.rx, a.name, brand)
+                    // A slow module's answer can arrive while the next address is asked (real Clio IV log:
+                    // the engine at 7E0 answered during the request to 7E1, and its long list was cut because
+                    // flow control went to 7E1). Ask that module again, with time to answer.
+                    val late = strays.toList()
+                    val lateOwned = mutableSetOf<String>()
+                    for (h in late) {
+                        val owner = ownerOf(h, a, list.take(i)) ?: continue
+                        lateOwned += h
+                        if (found.any { it.responseHeader == h }) continue
+                        s.note("модул $h отговори късно — питам 0x%03X отново".format(owner.tx))
+                        // Its cut-off answer leaves it waiting ~1 s for flow control; until then it ignores requests.
+                        s.pause(1_100)
+                        cmd("ATSTFF")
+                        val again = probe(owner.tx, owner.rx, owner.name, brand)
+                        cmd("ATST20")
+                        if (again != null && found.none { it.responseHeader == again.responseHeader }) {
+                            found += again
+                            onFound(again)
+                        }
+                    }
+                    if (m != null && m.responseHeader !in lateOwned && found.none { it.responseHeader == m.responseHeader }) {
                         found += m
                         onFound(m)
                     }
@@ -108,6 +129,16 @@ class ModuleScanner(private val s: ObdSession) {
             withContext(NonCancellable) { runCatching { s.restoreObdDefaults() } }
         }
         return found
+    }
+
+    /**
+     * The address asked earlier whose answer [header] really is, when it is not [current]'s own
+     * (its catalogued reply id, or request + 8). Null for the current address or an unknown sender.
+     */
+    private fun ownerOf(header: String, current: ModuleAddress, earlier: List<ModuleAddress>): ModuleAddress? {
+        val h = header.toIntOrNull(16) ?: return null
+        if (h == current.rx || h == current.tx + 8) return null
+        return earlier.lastOrNull { it.rx == h } ?: earlier.lastOrNull { it.tx + 8 == h }
     }
 
     /** Clears one module and reads it again. */
@@ -158,6 +189,8 @@ class ModuleScanner(private val s: ObdSession) {
     }
 
     private suspend fun select(tx: Int, rx: Int) {
+        curTx = tx
+        curRx = rx
         if (s.protocol.is29bit) {
             cmd("ATSHDA%02XF1".format(tx))
             if (!filterAll) cmd("ATCRA18DAF1%02X".format(tx))
@@ -179,14 +212,14 @@ class ModuleScanner(private val s: ObdSession) {
     private suspend fun exchangeOrThrow(tx: Int, hex: String, sid: Int): EcuMessage? {
         var reply = s.rawRequest(hex, 2_500)
         countBusErrors(reply.error)
-        var msgs = relevant(reply.messages, sid)
+        var msgs = ownFirst(relevant(reply.messages, sid))
 
         // 0x78 = "response pending": the module needs more time.
         if (msgs.isNotEmpty() && msgs.all { isNrc(it, 0x78) }) {
             cmd("ATSTFF")
             reply = s.rawRequest(hex, 5_000)
             cmd("ATST20")
-            msgs = relevant(reply.messages, sid).filterNot { isNrc(it, 0x78) }
+            msgs = ownFirst(relevant(reply.messages, sid)).filterNot { isNrc(it, 0x78) }
         }
 
         // Long answer cut short: the adapter sent flow control to the wrong id. Point it at the module.
@@ -198,11 +231,29 @@ class ModuleScanner(private val s: ObdSession) {
                 s.pause(1_100)
                 reply = s.rawRequest(hex, 3_000)
                 if (!manualFc) cmd("ATFCSM0")
-                val again = relevant(reply.messages, sid)
+                val again = ownFirst(relevant(reply.messages, sid))
                 if (again.any { it.complete } || again.size > msgs.size) msgs = again
             }
         }
         return msgs.firstOrNull { it.complete } ?: msgs.firstOrNull()
+    }
+
+    /** Address being asked now and its expected reply id (11-bit), to tell late answers of others apart. */
+    private var curTx = -1
+    private var curRx = -1
+
+    /** Reply ids that answered although another address was asked (collected during one probe). */
+    private val strays = mutableSetOf<String>()
+
+    /**
+     * Keeps the current module's own answers; answers from other ids are remembered in [strays]. With no
+     * own answer the others stay (a module at an unknown reply id in the full scan).
+     */
+    private fun ownFirst(msgs: List<EcuMessage>): List<EcuMessage> {
+        if (s.protocol.is29bit || curTx < 0) return msgs
+        val (own, other) = msgs.partition { val h = it.header.toIntOrNull(16); h == curRx || h == curTx + 8 }
+        other.forEach { strays += it.header }
+        return own.ifEmpty { other }
     }
 
     private fun countBusErrors(error: String?) {

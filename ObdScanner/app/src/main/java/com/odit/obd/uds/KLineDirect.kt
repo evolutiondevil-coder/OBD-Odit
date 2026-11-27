@@ -335,10 +335,13 @@ class KLineDirect(private val s: ObdSession) {
                 s.note("K-line 0x%02X (%s): няма събуждане след %d ms, ключови байтове %s".format(
                     initAddr, mode.name, ms, kw?.joinToString(" ") { "%02X".format(it) } ?: "—",
                 ))
-                // A wake-up that got the unit's sync byte fails later than one nobody answered (real logs).
-                val answered = ms >= ANSWERED_MS
-                if (kw == KW1281_BYTES && (fresh || answered)) return Opened(Woke.KW1281, keyWords = kw)
-                if (answered && mode == Mode.SLOW && kw != null && fresh) return Opened(Woke.UNKNOWN, keyWords = kw)
+                // Key bytes 01 8A just received: a KW1281 unit. Without new key bytes only the time tells
+                // that a unit answered at all (it is then listed, but its protocol is not known).
+                val answered = ms in ANSWERED_MIN_MS..ANSWERED_MAX_MS
+                if (kw == KW1281_BYTES && fresh) return Opened(Woke.KW1281, keyWords = kw)
+                if (mode == Mode.SLOW && ((fresh && kw != null) || answered)) {
+                    return Opened(Woke.UNKNOWN, keyWords = kw.takeIf { fresh })
+                }
                 if (mode == Mode.ISO8) iso8Dead = true
             }
         }
@@ -418,6 +421,8 @@ class KLineDirect(private val s: ObdSession) {
                 else -> error = refusedText(nrc(by18))
             }
         }
+        // The adapter now holds this unit's key bytes: note them, so that the next unit's are told apart.
+        lastKeyWords = keyWords(cmd("ATKW"))
         // A unit that woke up is there, even if it gave nothing useful.
         return module(t, ident, dtcs, error, vin, opened.mode)
     }
@@ -426,11 +431,12 @@ class KLineDirect(private val s: ObdSession) {
         private const val ANY = -1
 
         /**
-         * A failed 5-baud wake-up nobody answered takes ~2.55 s on the MUCAR adapter; one where a unit
-         * sent its sync byte and key bytes but the handshake failed takes 2.7–3.0 s (real Golf IV logs:
-         * engine and ABS with 01 8A, KW1281).
+         * When the first request wakes the unit up, a 5-baud wake-up nobody answers fails after
+         * ~2.96 s on the MUCAR adapter; one where a unit sent its sync and key bytes but the handshake
+         * failed ends after 2.65–2.8 s (real Golf IV logs, version 1.7: engine 01 8A, airbag 55 55).
          */
-        private const val ANSWERED_MS = 2_650L
+        private const val ANSWERED_MIN_MS = 2_400L
+        private const val ANSWERED_MAX_MS = 2_900L
 
         private val KW1281_BYTES = listOf(0x01, 0x8A)
 
@@ -453,9 +459,11 @@ class KLineDirect(private val s: ObdSession) {
 
         /** A unit that answered the wake-up with key bytes nobody here speaks. */
         fun unknownText(kw: List<Int>?): String =
-            "Модулът отговори на събуждането, но с непознати ключови байтове (" +
-                (kw?.joinToString(" ") { "%02X".format(it) } ?: "—") + "). Вероятно говори стар протокол на " +
-                "производителя (при VW — KW1281), който адаптерът в режим ELM327 не поддържа."
+            "Модулът отговори на събуждането, но " +
+                (kw?.let { "с непознати ключови байтове (" + it.joinToString(" ") { b -> "%02X".format(b) } + ")" }
+                    ?: "връзката с него не се осъществи") +
+                ". Вероятно говори стар протокол на производителя (при VW — KW1281), който адаптерът в режим " +
+                "ELM327 не поддържа."
 
         /** A unit that talks KWP2000 but refuses to give its trouble codes. */
         fun refusedText(nrc: Int?): String =

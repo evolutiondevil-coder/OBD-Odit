@@ -211,7 +211,10 @@ class ObdSession(
         return ok
     }
 
-    private fun finishDetection(p: ObdProtocol): ObdProtocol {
+    private suspend fun finishDetection(p: ObdProtocol): ObdProtocol {
+        // The long wait is only for the first wake-up. After it the adapter's usual 200 ms (with
+        // adaptive timing) is enough: with AT ST FF every live-data value on the real Golf IV took 2 s.
+        runCatching { elm.send("ATST32", 2_000) }
         protocol = p
         vehicleConnected = true
         log.note("протокол: ${p.title}")
@@ -253,7 +256,7 @@ class ObdSession(
             kLineDirty = false
             resetAdapter()
             if (vehicleConnected) runCatching { elm.send("ATSP${protocol.code}", 2_000) }
-            runCatching { elm.send(if (protocol.isCan) "ATST32" else "ATSTFF", 2_000) }
+            runCatching { elm.send("ATST32", 2_000) }
             return
         }
         runCatching { elm.send("ATFCSM0", 2_000) }
@@ -272,8 +275,7 @@ class ObdSession(
             // ELM327 default header for ISO 14230-4 (functional OBD request).
             runCatching { elm.send("ATSHC133F1", 2_000) }
         }
-        // K-line control units can be slow; with adaptive timing this is only the upper limit.
-        runCatching { elm.send(if (protocol.isCan) "ATST32" else "ATSTFF", 2_000) }
+        runCatching { elm.send("ATST32", 2_000) }
         runCatching { elm.send("ATAT1", 2_000) }
     }
 

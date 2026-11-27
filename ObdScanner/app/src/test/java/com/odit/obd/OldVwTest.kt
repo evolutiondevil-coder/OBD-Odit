@@ -81,11 +81,12 @@ class OldVwTest {
         assertTrue(cluster.identification!!.contains("KOMBI"))
         assertEquals(listOf("VAG 18010 / P1602"), cluster.dtcs.map { it.displayCode })
 
-        // Two KW1281 units in a row: the second is recognised although AT KW still shows 01 8A.
-        for (old in found.drop(2)) {
-            assertTrue(old.dtcs.isEmpty())
-            assertEquals(KLineDirect.KW1281_TEXT, old.readError)
-        }
+        // A KW1281 unit right after a KWP2000 one: new key bytes 01 8A.
+        assertEquals(KLineDirect.KW1281_TEXT, found[2].readError)
+        // Two KW1281 units in a row: AT KW still shows the old 01 8A, so only the time of the failed
+        // wake-up (shorter than when nobody answers) tells a unit is there. It is listed, protocol unknown.
+        assertEquals(KLineDirect.unknownText(null), found[3].readError)
+        assertTrue(found.drop(2).all { it.dtcs.isEmpty() })
 
         val results = direct.clear(found)
         assertTrue(results[0].first.message, results[0].first.ok)
@@ -115,6 +116,8 @@ class OldVwTest {
         val codes = s.readDtcs(0x03).map { it.dtc.code }
         assertTrue(codes.toString(), codes.contains("P0301"))
         assertTrue(log.entries().filter { it.dir == CommLog.Dir.TX }.map { it.text }.none { it == "ATD" })
+        // K-line requests wait the adapter's usual 200 ms, not 1 s (real Golf IV: 2 s per live value).
+        assertEquals("ATST32", log.entries().filter { it.dir == CommLog.Dir.TX }.map { it.text }.last { it.startsWith("ATST") })
     }
 
     @Test
