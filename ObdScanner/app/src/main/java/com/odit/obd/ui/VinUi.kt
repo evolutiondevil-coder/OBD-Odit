@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -49,15 +51,16 @@ fun vinOrigin(o: Overview, modules: List<FoundModule> = emptyList()): String? = 
 @Composable
 fun VinConflictCard(report: VinReport, modules: List<FoundModule> = emptyList()) {
     if (!report.conflict) return
-    InfoCard(color = Palette.Warn.copy(alpha = 0.15f)) {
-        Text("Различни VIN в модулите", color = Palette.Warn, fontWeight = FontWeight.SemiBold)
-        Text(
-            "Обикновено това значи, че модул е сменен с такъв от друга кола (или не е адаптиран).",
-            style = MaterialTheme.typography.bodySmall,
-        )
+    StatusCard(
+        Tone.WARN,
+        "Различни VIN в модулите",
+        "Обикновено това значи, че модул е сменен с такъв от друга кола или не е адаптиран.",
+    ) {
         for (f in report.found) {
-            Text(f.vin, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
-            Text(vinSourceText(f, modules), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            Column {
+                Text(f.vin, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                Hint(vinSourceText(f, modules))
+            }
         }
     }
 }
@@ -69,13 +72,13 @@ fun VinDialog(initial: String, onSave: (String) -> String?, onDismiss: () -> Uni
     val clean = text.trim().uppercase()
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = Palette.Surface,
         title = { Text("VIN (номер на рамата)") },
         text = {
-            Column {
-                Text(
-                    "Използва се само ако автомобилът не съобщава VIN. Намира се на стикер в рамката на " +
-                        "вратата, под предното стъкло или в талона.",
-                    style = MaterialTheme.typography.bodySmall,
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Hint(
+                    "Използва се само ако колата не съобщава VIN. Има го на стикер в рамката на вратата, " +
+                        "под предното стъкло и в талона.",
                 )
                 OutlinedTextField(
                     value = text,
@@ -83,6 +86,8 @@ fun VinDialog(initial: String, onSave: (String) -> String?, onDismiss: () -> Uni
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("${clean.length}/17") },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = fieldColors(),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
                 )
@@ -100,9 +105,9 @@ fun VinDialog(initial: String, onSave: (String) -> String?, onDismiss: () -> Uni
             TextButton(onClick = {
                 val e = onSave(clean)
                 if (e == null) onDismiss() else error = e
-            }) { Text("Запази") }
+            }) { Text("Запази", color = Palette.Primary) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отказ") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отказ", color = Palette.Muted) } },
     )
 }
 
@@ -114,7 +119,7 @@ fun VinDialog(initial: String, onSave: (String) -> String?, onDismiss: () -> Uni
 fun VinInlineEntry(vm: MainViewModel, hint: String) {
     var text by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    Text(hint, style = MaterialTheme.typography.bodySmall)
+    Text(hint.tidy(), style = MaterialTheme.typography.bodyMedium)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = text,
@@ -122,14 +127,16 @@ fun VinInlineEntry(vm: MainViewModel, hint: String) {
             singleLine = true,
             modifier = Modifier.weight(1f),
             label = { Text("VIN ${text.length}/17") },
+            shape = RoundedCornerShape(16.dp),
+            colors = fieldColors(),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
         )
-        Button(onClick = { error = vm.setManualVin(text) }, enabled = text.length == 17) { Text("Търси") }
+        PrimaryButton("Търси", onClick = { error = vm.setManualVin(text) }, enabled = text.length == 17)
     }
     error?.let { Text(it, color = Palette.Bad, style = MaterialTheme.typography.bodySmall) }
     if (vm.vinSuggestions.isNotEmpty()) {
-        Text("Въвеждани преди с този адаптер:", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+        Hint("Въведени преди с този адаптер:")
         for (v in vm.vinSuggestions) {
             TextButton(onClick = { error = vm.setManualVin(v) }, contentPadding = PaddingValues(0.dp)) {
                 Text(v, fontFamily = FontFamily.Monospace)
@@ -142,20 +149,16 @@ fun VinInlineEntry(vm: MainViewModel, hint: String) {
 @Composable
 fun AdapterCheckCard(vm: MainViewModel) {
     InfoCard {
-        Text("Проверка на адаптера", fontWeight = FontWeight.SemiBold)
-        Text(
+        CardTitle(androidx.compose.material.icons.Icons.Filled.Build, "Проверка на адаптера", Palette.Primary)
+        Hint(
             "Проверява кои команди знае адаптерът и дали в режим ELM327 има истински K-line (нужен за старите коли). " +
                 "Най-точна е при включено запалване. Не записва нищо в колата.",
-            color = Palette.Muted,
-            style = MaterialTheme.typography.bodySmall,
         )
         val r = vm.adapterReport
         if (r != null) {
-            for (line in r.verdict) Text(line, style = MaterialTheme.typography.bodyMedium)
+            for (line in r.verdict) Text(line.tidy(), style = MaterialTheme.typography.bodyMedium)
             var details by remember { mutableStateOf(false) }
-            TextButton(onClick = { details = !details }, contentPadding = PaddingValues(0.dp)) {
-                Text(if (details) "Скрий подробностите" else "Подробности")
-            }
+            LinkButton(if (details) "Скрий подробностите" else "Подробности", onClick = { details = !details }, color = Palette.Muted)
             if (details) {
                 for (i in r.items) {
                     val mark = when (i.known) {
@@ -163,18 +166,15 @@ fun AdapterCheckCard(vm: MainViewModel) {
                         false -> "✗ не се поддържа"
                         null -> "—"
                     }
-                    Text(
-                        "${i.title} (${i.command}): ${i.answer.take(60)} · ${i.ms} мс $mark",
-                        color = Palette.Muted,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    Hint("${i.title} (${i.command}): ${i.answer.take(60)} · ${i.ms} мс $mark")
                 }
             }
         }
-        Button(
+        PrimaryButton(
+            if (r == null) "Провери адаптера" else "Провери отново",
             onClick = { vm.runAdapterCheck() },
             enabled = vm.busy == null && vm.adapterReady,
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (r == null) "Провери адаптера" else "Провери отново") }
+        )
     }
 }

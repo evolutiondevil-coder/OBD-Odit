@@ -593,7 +593,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val volts = voltage?.let { "%.1f V".format(Locale.US, it) }
         return when {
             voltage != null && voltage < 6.0 ->
-                "Адаптерът не отчита напрежение от колата ($volts). Проверете дали е влязъл добре в буксата и бушона " +
+                "Адаптерът не отчита напрежение от колата ($volts). Проверете дали е влязъл докрай в буксата, както и бушона " +
                     "на диагностичната букса (често е общ със запалката)."
             // A unit answered the K-line wake-up but not one OBD request (Renault Scénic I in a real log).
             kLine.any { it.woke } ->
@@ -866,7 +866,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             freeze = Loadable()
 
             val permanentNote = if (permanent.isNotEmpty()) {
-                "Постоянните грешки (${permanent.size}) не се изтриват с уред — изчезват сами, след като колата провери, че проблемът го няма."
+                "Постоянните грешки (${permanent.size}) не се изтриват с уред — изчезват сами, след като колата провери, че проблемът е отстранен."
             } else {
                 null
             }

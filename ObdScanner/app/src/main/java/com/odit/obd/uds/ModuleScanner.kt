@@ -73,7 +73,7 @@ class ModuleScanner(private val s: ObdSession) {
     ): List<FoundModule> {
         if (!s.protocol.isCan) {
             throw IOException(
-                "Сканирането на всички модули работи само с CAN автомобили (обикновено от 2008 г. насам). " +
+                "Сканирането на всички модули работи само при коли с CAN (обикновено от 2008 г. насам). " +
                     "Този автомобил използва ${s.protocol.title} — достъпни са грешките на двигателя.",
             )
         }
@@ -285,7 +285,7 @@ class ModuleScanner(private val s: ObdSession) {
         if (answer != null && nrc == null) {
             type = DiagType.UDS
             dtcs = parseUds(answer.data)
-            if (!answer.complete) error = "Непълен отговор — част от грешките може да липсват"
+            if (!answer.complete) error = "Непълен отговор — част от грешките може да липсва"
         } else if (nrc == 0x11 || nrc == 0x7F || nrc == 0x12) {
             val kwp = exchange(tx, "1802FF00", 0x18)
             if (kwp != null && nrcOf(kwp) == null) {
@@ -377,7 +377,7 @@ class ModuleScanner(private val s: ObdSession) {
         return when {
             r == null -> ClearResult(false, "Няма отговор от модула")
             nrc == null -> ClearResult(true, "Изтрито")
-            nrc == 0x22 -> ClearResult(false, "Отказано: условията не са изпълнени (изгасете двигателя или грешката още е активна)")
+            nrc == 0x22 -> ClearResult(false, "Отказано: условията не са изпълнени (изгасете двигателя; възможно е и грешката още да е активна)")
             nrc == 0x33 -> ClearResult(false, "Отказано: модулът изисква защитен достъп")
             else -> ClearResult(false, "Отказано: ${nrcText(nrc)}")
         }
@@ -434,7 +434,7 @@ class ModuleScanner(private val s: ObdSession) {
             0x13 -> "грешна дължина на заявката"
             0x21 -> "модулът е зает"
             0x22 -> "условията не са изпълнени"
-            0x31 -> "заявката е извън обхват"
+            0x31 -> "заявката е извън обхвата"
             0x33 -> "необходим е защитен достъп"
             0x7E, 0x7F -> "не се поддържа в текущата сесия"
             else -> "код 0x%02X".format(nrc)

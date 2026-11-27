@@ -1,30 +1,41 @@
 package com.odit.obd.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,6 +52,8 @@ import com.odit.obd.obd.Dtc
 import com.odit.obd.obd.EcuDtc
 import com.odit.obd.obd.ObdSession
 import com.odit.obd.uds.FoundModule
+
+private val listPadding = 18.dp
 
 @Composable
 fun DtcScreen(vm: MainViewModel, snackbar: SnackbarHostState, onShare: (String) -> Unit, onSearch: (String) -> Unit) {
@@ -56,49 +70,47 @@ fun DtcScreen(vm: MainViewModel, snackbar: SnackbarHostState, onShare: (String) 
         },
     ) { padding ->
         if (d.loading && !d.loaded) {
-            Column(Modifier.padding(padding)) { CenteredLoading("Четене на грешките…") }
+            Box(Modifier.padding(padding)) { CenteredLoading("Четене на грешките…") }
             return@Page
         }
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp,
-                top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 24.dp,
+                start = listPadding, end = listPadding,
+                top = padding.calculateTopPadding() + 6.dp, bottom = padding.calculateBottomPadding() + 28.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             vm.clearNotice?.let { n -> item(key = "notice") { ClearNoticeCard(n) } }
-            d.error?.let { err ->
-                item { InfoCard(color = Palette.Bad.copy(alpha = 0.15f)) { Text(err, color = Palette.Bad) } }
-            }
+            d.error?.let { err -> item(key = "error") { StatusCard(Tone.BAD, "Грешка при четенето", err) } }
             if (d.loaded && d.total == 0) {
-                item {
-                    InfoCard(color = Palette.Ok.copy(alpha = 0.15f)) {
-                        Text("Няма грешки", color = Palette.Ok, style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            "Компютърът на двигателя и скоростната кутия не съобщават за грешки. " +
-                                "За ABS, въздушни възглавници и другите модули използвайте „Всички модули“.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
+                item(key = "none") {
+                    BigState(
+                        Icons.Filled.CheckCircle, Tone.OK, "Няма грешки",
+                        "Компютърът на двигателя и скоростната кутия не съобщават за грешки. " +
+                            "За ABS, въздушните възглавници и другите модули използвайте „Всички модули“.",
+                    )
                 }
+            } else if (d.loaded) {
+                item(key = "summary") { DtcSummary(d) }
             }
             dtcSection("Запаметени", "Потвърдени грешки — те палят лампата на двигателя.", d.stored, onSearch, vm)
-            dtcSection("Изчакващи", "Открити веднъж; ако се повторят, стават запаметени.", d.pending, onSearch, vm)
+            dtcSection("Изчакващи", "Открити веднъж. Ако се повторят, стават запаметени.", d.pending, onSearch, vm)
             dtcSection(
                 "Постоянни",
-                "Не се изтриват с уред — изчезват сами, след като автомобилът провери, че проблемът е отстранен.",
+                "Не се изтриват с уред — изчезват сами, след като колата провери, че проблемът е отстранен.",
                 d.permanent, onSearch, vm,
             )
             if (d.loaded) {
-                item {
-                    Spacer(Modifier.height(8.dp))
-                    Button(
+                item(key = "clear") {
+                    PrimaryButton(
+                        "Изтрий грешките",
                         onClick = { confirmClear = true },
                         enabled = vm.busy == null,
-                        colors = ButtonDefaults.buttonColors(containerColor = Palette.Bad),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Изтрий грешките") }
+                        icon = Icons.Filled.CleaningServices,
+                        color = Palette.Bad,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    )
                 }
             }
         }
@@ -106,7 +118,27 @@ fun DtcScreen(vm: MainViewModel, snackbar: SnackbarHostState, onShare: (String) 
     if (confirmClear) ClearDialog(onConfirm = { confirmClear = false; vm.clearDtcs() }, onDismiss = { confirmClear = false })
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.dtcSection(
+/** How many codes and of which kind, at a glance. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DtcSummary(d: DtcUi) {
+    InfoCard(color = Palette.Bad.copy(alpha = 0.08f), border = Palette.Bad.copy(alpha = 0.3f)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            GlowIcon(Icons.Filled.ErrorOutline, Palette.Bad, size = 52.dp)
+            Column {
+                Text("${d.total}", style = MaterialTheme.typography.headlineMedium, color = Palette.Bad)
+                Hint(if (d.total == 1) "код за грешка" else "кода за грешки")
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (d.stored.isNotEmpty()) Chip("Запаметени: ${d.stored.size}", Palette.Bad)
+            if (d.pending.isNotEmpty()) Chip("Изчакващи: ${d.pending.size}", Palette.Warn)
+            if (d.permanent.isNotEmpty()) Chip("Постоянни: ${d.permanent.size}", kindColor(com.odit.obd.obd.DtcKind.PERMANENT))
+        }
+    }
+}
+
+private fun LazyListScope.dtcSection(
     title: String,
     hint: String,
     list: List<EcuDtc>,
@@ -114,47 +146,56 @@ private fun androidx.compose.foundation.lazy.LazyListScope.dtcSection(
     vm: MainViewModel,
 ) {
     if (list.isEmpty()) return
-    item {
-        SectionTitle("$title (${list.size})")
-        Text(hint, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+    item(key = "h$title") {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SectionTitle("$title (${list.size})")
+            Hint(hint)
+        }
     }
-    items(list, key = { title + it.ecu + it.dtc.code }) { e ->
-        DtcCard(e.dtc, ObdSession.ecuName(e.ecu), onSearch, vm.vehicle.shortName.ifBlank { null }, returned = e.dtc.code in vm.dtc.returned)
+    itemsIndexed(list, key = { _, it -> title + it.ecu + it.dtc.code }) { i, e ->
+        AppearIn(i) {
+            DtcCard(e.dtc, ObdSession.ecuName(e.ecu), onSearch, vm.vehicle.shortName.ifBlank { null }, returned = e.dtc.code in vm.dtc.returned)
+        }
     }
+}
+
+private fun <T> LazyListScope.itemsIndexed(list: List<T>, key: (Int, T) -> Any, content: @Composable (Int, T) -> Unit) {
+    items(list.size, key = { key(it, list[it]) }) { content(it, list[it]) }
 }
 
 /** Result of the last clear ("Грешката е изтрита", what came back, why it was refused). */
 @Composable
 fun ClearNoticeCard(n: ClearNotice) {
-    val color = if (n.ok) Palette.Ok else Palette.Warn
-    InfoCard(color = color.copy(alpha = 0.15f)) {
-        Text(n.title, color = color, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        n.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    }
+    StatusCard(if (n.ok) Tone.OK else Tone.WARN, n.title, n.detail)
 }
 
+/** One trouble code: the code in its colour, what kind it is, what it means, and a web search. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DtcCard(dtc: Dtc, source: String?, onSearch: (String) -> Unit, make: String?, returned: Boolean = false) {
-    InfoCard {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                dtc.displayCode,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                color = kindColor(dtc.kind),
-            )
-            Chip(dtc.kind.title, kindColor(dtc.kind))
-            source?.let { Chip(it, Palette.Muted) }
+    val color = kindColor(dtc.kind)
+    InfoCard(padding = 0.dp) {
+        Row(Modifier.height(IntrinsicSize.Min)) {
+            Box(Modifier.width(5.dp).fillMaxHeight().background(color.copy(alpha = 0.85f)))
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    dtc.displayCode.tidy(),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 22.sp,
+                    color = color,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Chip(dtc.kind.title, color)
+                    source?.let { Chip(it, Palette.Muted, dot = false) }
+                    if (returned) Chip("Върна се веднага след изтриването", Palette.Warn)
+                }
+                Text(dtc.description.tidy(), style = MaterialTheme.typography.bodyLarge)
+                dtc.ftbDescription?.let { Hint("Вид на повредата: $it") }
+                dtc.descriptionSource?.let { Hint("Описание $it") }
+                LinkButton("Търси в интернет", onClick = { onSearch(listOfNotNull(dtc.searchTerm, make).joinToString(" ")) }, icon = Icons.Filled.Search)
+            }
         }
-        if (returned) Chip("Върна се веднага след изтриването", Palette.Warn)
-        Text(dtc.description, style = MaterialTheme.typography.bodyMedium)
-        dtc.descriptionSource?.let { Text("Описание $it", color = Palette.Muted, style = MaterialTheme.typography.bodySmall) }
-        dtc.ftbDescription?.let { Text("Тип: $it", color = Palette.Muted, style = MaterialTheme.typography.bodySmall) }
-        TextButton(
-            onClick = { onSearch(listOfNotNull(dtc.searchTerm, make).joinToString(" ")) },
-            contentPadding = PaddingValues(0.dp),
-        ) { Text("Търси в интернет") }
     }
 }
 
@@ -177,119 +218,45 @@ fun ModulesScreen(vm: MainViewModel, snackbar: SnackbarHostState, onShare: (Stri
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp,
-                top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 24.dp,
+                start = listPadding, end = listPadding,
+                top = padding.calculateTopPadding() + 6.dp, bottom = padding.calculateBottomPadding() + 28.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (!isCan) {
-                // Cars that are not on CAN (or have no OBD2 at all): the control units are reached one by one on the K-line.
-                item {
-                    InfoCard {
-                        Text("Директна връзка по K-line (експериментално)", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            (vm.protocol?.let { "Тази кола използва ${it.title}, а не CAN. " } ?: "Колата не отговори на стандартен OBD2. ") +
-                                "Компютрите ѝ се търсят един по един по стария K-line протокол. Четат се и се изтриват грешки; " +
-                                "кодовете са с номерацията на производителя, затова често са без описание. " +
-                                "Отнема около 1–2 минути.",
-                            color = Palette.Muted,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        if (vm.isVagGroup) {
-                            Text(
-                                "При VW, Audi, Škoda и SEAT от това време повечето модули (ABS, въздушни възглавници, " +
-                                    "климатик, радио, ключалки) говорят стария протокол KW1281, който адаптерът в режим ELM327 " +
-                                    "не поддържа — те се четат само със собствения режим на MUCAR (DollarFix+). Двигателят се " +
-                                    "чете по стандартния OBD2 („Грешки на двигателя“), а таблото — оттук, ако е по KWP2000.",
-                                color = Palette.Muted,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        if (m.scanning) {
-                            val progress = if (m.total > 0) m.done.toFloat() / m.total else 0f
-                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                            Text(
-                                "Проверка на ${m.current} · ${m.done}/${m.total} · намерени: ${m.modules.size}",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            OutlinedButton(onClick = { vm.stopModuleScan() }, modifier = Modifier.fillMaxWidth()) { Text("Спри") }
-                        } else {
-                            Button(
-                                onClick = { vm.scanKLine() },
-                                enabled = vm.busy == null,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Търси модули по K-line") }
-                        }
-                    }
-                }
-            } else {
-            item {
-                    InfoCard {
-                        Text(
-                            "Пита всеки диагностичен адрес за грешки — не е нужен модел или VIN. " +
-                                "Бързото проверява известните адреси (~15 сек.), пълното — всички (~1 мин.).",
-                            color = Palette.Muted,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        if (m.scanning) {
-                            val progress = if (m.total > 0) m.done.toFloat() / m.total else 0f
-                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                            Text(
-                                "Проверка на ${m.current} · ${m.done}/${m.total} · намерени: ${m.modules.size}",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            OutlinedButton(onClick = { vm.stopModuleScan() }, modifier = Modifier.fillMaxWidth()) { Text("Спри") }
-                        } else {
-                            val known = vm.knownModules
-                            if (known.isNotEmpty()) {
-                                Button(
-                                    onClick = { vm.scanModules(full = false, knownOnly = true) },
-                                    enabled = isCan && vm.busy == null,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text("Модулите от миналия път (${known.size})") }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = { vm.scanModules(full = false) },
-                                    enabled = isCan && vm.busy == null,
-                                    modifier = Modifier.weight(1f),
-                                ) { Text("Бързо") }
-                                OutlinedButton(
-                                    onClick = { vm.scanModules(full = true) },
-                                    enabled = isCan && vm.busy == null,
-                                    modifier = Modifier.weight(1f),
-                                ) { Text("Пълно") }
-                            }
-                        }
-                    }
-                }
+            item(key = "scan") {
+                if (!isCan) KLineScanCard(vm) else CanScanCard(vm)
             }
             vm.clearNotice?.let { n -> item(key = "notice") { ClearNoticeCard(n) } }
-            m.error?.let { err -> item { InfoCard(color = Palette.Bad.copy(alpha = 0.15f)) { Text(err, color = Palette.Bad) } } }
+            m.error?.let { err -> item(key = "error") { StatusCard(Tone.BAD, "Търсенето спря", err) } }
             if (m.finished && !m.scanning) {
-                item {
+                item(key = "count") {
                     val withCodes = m.modules.count { it.dtcs.isNotEmpty() }
                     Text(
                         "Намерени модули: ${m.modules.size} · с грешки: $withCodes",
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }
             items(m.modules, key = { it.responseHeader }) { mod ->
-                ModuleCard(
-                    mod, enabled = vm.busy == null && !m.scanning, onClear = { confirm = listOf(mod) }, onSearch = onSearch,
-                    make = vm.vehicle.shortName.ifBlank { null }, returned = m.returned,
-                )
+                AppearIn {
+                    ModuleCard(
+                        mod, enabled = vm.busy == null && !m.scanning, onClear = { confirm = listOf(mod) }, onSearch = onSearch,
+                        make = vm.vehicle.shortName.ifBlank { null }, returned = m.returned,
+                    )
+                }
             }
             val withCodes = m.modules.filter { it.dtcs.isNotEmpty() }
             if (withCodes.size > 1 && !m.scanning) {
-                item {
-                    Button(
+                item(key = "clearAll") {
+                    PrimaryButton(
+                        "Изтрий грешките във всички модули",
                         onClick = { confirm = withCodes },
                         enabled = vm.busy == null,
-                        colors = ButtonDefaults.buttonColors(containerColor = Palette.Bad),
+                        icon = Icons.Filled.CleaningServices,
+                        color = Palette.Bad,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Изтрий грешките във всички модули") }
+                    )
                 }
             }
         }
@@ -303,6 +270,120 @@ fun ModulesScreen(vm: MainViewModel, snackbar: SnackbarHostState, onShare: (Stri
     }
 }
 
+/** Progress of a module scan: which address, how far, how many found, and a way to stop. */
+@Composable
+private fun ScanProgress(vm: MainViewModel) {
+    val m = vm.modules
+    val progress = if (m.total > 0) m.done.toFloat() / m.total else 0f
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            LogoMark(34.dp, spinning = true)
+            Column(Modifier.weight(1f)) {
+                Text("Проверка на ${m.current}".tidy(), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Hint("${m.done} от ${m.total} · намерени: ${m.modules.size}")
+            }
+        }
+        FlowBar(progress, Modifier.fillMaxWidth())
+        SecondaryButton("Спри", onClick = { vm.stopModuleScan() }, icon = Icons.Filled.Stop, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun CanScanCard(vm: MainViewModel) {
+    val m = vm.modules
+    InfoCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            GlowIcon(Icons.Filled.Memory, Palette.Info)
+            Column(Modifier.weight(1f)) {
+                Text("Търсене на модули", style = MaterialTheme.typography.titleMedium)
+                Hint("Пита всеки диагностичен адрес за грешки — не са нужни модел или VIN.")
+            }
+        }
+        if (m.scanning) {
+            ScanProgress(vm)
+        } else {
+            val known = vm.knownModules
+            if (known.isNotEmpty()) {
+                PrimaryButton(
+                    "Модулите от миналия път (${known.size})",
+                    onClick = { vm.scanModules(full = false, knownOnly = true) },
+                    enabled = vm.busy == null,
+                    icon = Icons.Filled.History,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // One green button per card: with the known modules offered, the quick scan steps back.
+                if (known.isEmpty()) {
+                    PrimaryButton(
+                        "Бързо",
+                        onClick = { vm.scanModules(full = false) },
+                        enabled = vm.busy == null,
+                        icon = Icons.Filled.Speed,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    SecondaryButton(
+                        "Бързо",
+                        onClick = { vm.scanModules(full = false) },
+                        enabled = vm.busy == null,
+                        icon = Icons.Filled.Speed,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                SecondaryButton(
+                    "Пълно",
+                    onClick = { vm.scanModules(full = true) },
+                    enabled = vm.busy == null,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Hint("Бързото проверява известните адреси (около 15 с), пълното — всички (около 1 мин).")
+        }
+    }
+}
+
+/** Cars that are not on CAN (or have no OBD2 at all): the units are asked one by one on the K-line. */
+@Composable
+private fun KLineScanCard(vm: MainViewModel) {
+    val m = vm.modules
+    InfoCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            GlowIcon(Icons.Filled.Memory, Palette.Accent)
+            Column(Modifier.weight(1f)) {
+                Text("Директна връзка по K-line".tidy(), style = MaterialTheme.typography.titleMedium)
+                Chip("експериментално", Palette.Accent, dot = false)
+            }
+        }
+        Hint(
+            (vm.protocol?.let { "Тази кола използва ${it.title}, а не CAN. " } ?: "Колата не отговори на стандартен OBD2. ") +
+                "Компютрите ѝ се търсят един по един по стария K-line протокол. Четат се и се изтриват грешки. " +
+                "Кодовете са с номерацията на производителя, затова често са без описание. Отнема около 1–2 минути.",
+        )
+        if (vm.isVagGroup) {
+            StatusCard(
+                Tone.INFO,
+                "При VW, Audi, Škoda и SEAT от това време",
+                "Повечето модули (ABS, въздушни възглавници, климатик, радио, ключалки) говорят стария протокол KW1281, " +
+                    "който адаптерът в режим ELM327 не поддържа. Те се четат само със собствения режим на MUCAR " +
+                    "(DollarFix+). Двигателят се чете по стандартния OBD2 („Грешки на двигателя“), а таблото — оттук, " +
+                    "ако е по KWP2000.",
+            )
+        }
+        if (m.scanning) {
+            ScanProgress(vm)
+        } else {
+            PrimaryButton(
+                "Търси модули по K-line",
+                onClick = { vm.scanKLine() },
+                enabled = vm.busy == null,
+                icon = Icons.Filled.Search,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
 @Composable
 private fun ModuleCard(
     m: FoundModule,
@@ -312,38 +393,48 @@ private fun ModuleCard(
     make: String?,
     returned: Set<String> = emptySet(),
 ) {
-    InfoCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    val tone = when {
+        m.dtcs.isNotEmpty() -> Tone.BAD
+        m.readError != null -> Tone.WARN
+        else -> Tone.OK
+    }
+    InfoCard(border = if (tone == Tone.BAD) Palette.Bad.copy(alpha = 0.35f) else Palette.Outline.copy(alpha = 0.7f)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlowIcon(Icons.Filled.Memory, tone.color, size = 40.dp)
             Column(Modifier.weight(1f)) {
-                Text(m.title, fontWeight = FontWeight.SemiBold)
+                Text(m.title.tidy(), style = MaterialTheme.typography.titleMedium)
                 val sub = listOfNotNull(m.addressLabel, m.identification?.takeIf { m.catalogName != null }).joinToString(" · ")
-                Text(sub, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                Hint(sub)
             }
             when {
                 m.dtcs.isNotEmpty() -> Chip(errorsText(m.dtcs.size), Palette.Bad)
-                m.readError != null -> Chip("?", Palette.Warn)
+                m.readError != null -> Chip("?", Palette.Warn, dot = false)
                 else -> Chip("OK", Palette.Ok)
             }
         }
-        m.readError?.let { Text(it, color = Palette.Warn, style = MaterialTheme.typography.bodySmall) }
+        m.readError?.let { Text(it.tidy(), color = Palette.Warn, style = MaterialTheme.typography.bodyMedium) }
         for (dtc in m.dtcs) {
-            HorizontalDivider(color = Palette.SurfaceHigh)
+            HorizontalDivider(color = Palette.Outline.copy(alpha = 0.6f))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(dtc.displayCode, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = kindColor(dtc.kind))
+                Box(Modifier.width(4.dp).height(18.dp).clip(CircleShape).background(kindColor(dtc.kind)))
+                Text(dtc.displayCode.tidy(), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = kindColor(dtc.kind))
                 Chip(dtc.kind.title, kindColor(dtc.kind))
             }
             if ("${m.tx}:${dtc.displayCode}" in returned) Chip("Върна се веднага след изтриването", Palette.Warn)
-            Text(dtc.description, style = MaterialTheme.typography.bodySmall)
-            dtc.descriptionSource?.let { Text("Описание $it", color = Palette.Muted, style = MaterialTheme.typography.bodySmall) }
-            dtc.ftbDescription?.let { Text("Тип: $it", color = Palette.Muted, style = MaterialTheme.typography.bodySmall) }
-            TextButton(onClick = { onSearch(listOfNotNull(dtc.searchTerm, make).joinToString(" ")) }, contentPadding = PaddingValues(0.dp)) {
-                Text("Търси в интернет")
-            }
+            Text(dtc.description.tidy(), style = MaterialTheme.typography.bodyMedium)
+            dtc.ftbDescription?.let { Hint("Вид на повредата: $it") }
+            dtc.descriptionSource?.let { Hint("Описание $it") }
+            LinkButton("Търси в интернет", onClick = { onSearch(listOfNotNull(dtc.searchTerm, make).joinToString(" ")) }, icon = Icons.Filled.Search)
         }
         if (m.dtcs.isNotEmpty()) {
-            OutlinedButton(onClick = onClear, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-                Text("Изтрий грешките в този модул")
-            }
+            SecondaryButton(
+                "Изтрий грешките в този модул",
+                onClick = onClear,
+                enabled = enabled,
+                icon = Icons.Filled.CleaningServices,
+                color = Palette.Bad,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

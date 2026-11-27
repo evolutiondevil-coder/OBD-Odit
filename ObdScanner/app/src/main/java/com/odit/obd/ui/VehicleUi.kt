@@ -7,6 +7,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Warehouse
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -78,21 +88,22 @@ fun EditVehicleDialog(v: VehicleIdentity, user: UserVehicle, onSave: (UserVehicl
     var engine by remember { mutableStateOf(user.engine ?: v.engine?.value.orEmpty()) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = Palette.Surface,
+        icon = { GlowIcon(Icons.Filled.Edit, Palette.Accent) },
         title = { Text("Данни за автомобила") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    "Поправете каквото е грешно или липсва. Запомня се за този автомобил и има предимство пред " +
-                        "разчетеното от VIN и интернет. Празно поле връща автоматичната стойност.",
-                    style = MaterialTheme.typography.bodySmall,
+                Hint(
+                    "Поправете каквото е грешно или липсва. Запомня се за тази кола и има предимство пред " +
+                        "разчетеното от VIN и от интернет. Празно поле връща автоматичната стойност.",
                 )
-                OutlinedTextField(make, { make = it }, label = { Text("Марка") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(model, { model = it }, label = { Text("Модел") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(make, { make = it }, label = { Text("Марка") }, singleLine = true, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(model, { model = it }, label = { Text("Модел") }, singleLine = true, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     year, { year = it.filter { c -> c.isDigit() }.take(4) }, label = { Text("Година") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = fieldColors(), modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(engine, { engine = it }, label = { Text("Двигател (напр. 1.9 TDI)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(engine, { engine = it }, label = { Text("Двигател (напр. 1.9 TDI)") }, singleLine = true, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
@@ -109,9 +120,9 @@ fun EditVehicleDialog(v: VehicleIdentity, user: UserVehicle, onSave: (UserVehicl
                     ),
                 )
                 onDismiss()
-            }) { Text("Запази") }
+            }) { Text("Запази", color = Palette.Primary) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отказ") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отказ", color = Palette.Muted) } },
     )
 }
 
@@ -136,34 +147,40 @@ fun GarageScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp,
-                top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 24.dp,
+                start = 18.dp, end = 18.dp,
+                top = padding.calculateTopPadding() + 6.dp, bottom = padding.calculateBottomPadding() + 28.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (vm.garageCars.isEmpty()) {
                 item {
-                    Text(
-                        "Тук ще се появят автомобилите, с които сте се свързвали: марка, модел, открити модули и " +
-                            "история на сканиранията. Всичко се пази само на телефона.",
-                        color = Palette.Muted,
+                    BigState(
+                        Icons.Filled.Warehouse, Tone.INFO, "Гаражът е празен",
+                        "Тук ще се появят колите, с които сте се свързвали: марка, модел, открити модули и история " +
+                            "на сканиранията. Всичко се пази само на телефона.",
                     )
                 }
             }
             items(vm.garageCars, key = { it.id }) { c ->
                 val id = vm.identityOf(c)
-                InfoCard(modifier = Modifier.clickable { expanded = if (expanded == c.id) null else c.id }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                InfoCard(modifier = Modifier.clip(RoundedCornerShape(24.dp)).clickable { expanded = if (expanded == c.id) null else c.id }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        GlowIcon(Icons.Filled.DirectionsCar, Palette.Accent)
                         Column(Modifier.weight(1f)) {
-                            Text(vehicleTitle(id) ?: c.name ?: "Автомобил", fontWeight = FontWeight.SemiBold)
+                            Text((vehicleTitle(id) ?: c.name ?: "Автомобил").tidy(), style = MaterialTheme.typography.titleMedium)
                             Text(
                                 c.vin ?: "без VIN",
                                 fontFamily = FontFamily.Monospace,
                                 color = Palette.Muted,
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            Hint("Последно: " + dateFmt.format(Date(c.lastSeen)))
                         }
-                        Text(dateFmt.format(Date(c.lastSeen)), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                        Icon(
+                            if (expanded == c.id) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = Palette.Muted,
+                        )
                     }
                     if (expanded == c.id) {
                         VehicleRows(id)
@@ -173,11 +190,9 @@ fun GarageScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
                         }
                         SectionTitle("История (${c.history.size})")
                         for (h in c.history.reversed().take(20)) {
-                            Text(historyText(h), style = MaterialTheme.typography.bodySmall)
+                            Hint(historyText(h), color = Palette.Text)
                         }
-                        TextButton(onClick = { confirmDelete = c }, contentPadding = PaddingValues(0.dp)) {
-                            Text("Изтрий от гаража", color = Palette.Bad)
-                        }
+                        LinkButton("Изтрий от гаража", onClick = { confirmDelete = c }, color = Palette.Bad, icon = Icons.Filled.Delete)
                     }
                 }
             }
@@ -186,10 +201,12 @@ fun GarageScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
     confirmDelete?.let { c ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
+            containerColor = Palette.Surface,
+            icon = { GlowIcon(Icons.Filled.Delete, Palette.Bad) },
             title = { Text("Изтриване от гаража?") },
-            text = { Text("Изтриват се запомнените данни и историята за този автомобил.") },
+            text = { Text("Изтриват се запомнените данни и историята за тази кола.") },
             confirmButton = { TextButton(onClick = { vm.deleteCar(c.id); confirmDelete = null }) { Text("Изтрий", color = Palette.Bad) } },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Отказ") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Отказ", color = Palette.Muted) } },
         )
     }
 }

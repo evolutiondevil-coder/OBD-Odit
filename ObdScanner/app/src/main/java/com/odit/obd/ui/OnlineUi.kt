@@ -1,6 +1,9 @@
 package com.odit.obd.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
@@ -31,19 +34,17 @@ fun onlineExplanation(sends: String): String =
 fun OnlineIntroDialog(vm: MainViewModel) {
     AlertDialog(
         onDismissRequest = {},
+        containerColor = Palette.Surface,
+        icon = { LogoMark(56.dp) },
         title = { Text("Онлайн помощ") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(onlineExplanation(vm.onlineSends), style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    "Можете да го промените по всяко време от „Информация“.",
-                    color = Palette.Muted,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(onlineExplanation(vm.onlineSends).tidy(), style = MaterialTheme.typography.bodyMedium)
+                Hint("Можете да го промените по всяко време от „Информация“.")
             }
         },
-        confirmButton = { TextButton(onClick = { vm.setOnline(true) }) { Text("Включи") } },
-        dismissButton = { TextButton(onClick = { vm.setOnline(false) }) { Text("Не, без интернет") } },
+        confirmButton = { TextButton(onClick = { vm.setOnline(true) }) { Text("Включи", color = Palette.Primary) } },
+        dismissButton = { TextButton(onClick = { vm.setOnline(false) }) { Text("Не, без интернет", color = Palette.Muted) } },
     )
 }
 
@@ -51,21 +52,32 @@ fun OnlineIntroDialog(vm: MainViewModel) {
 fun OnlineSettingCard(vm: MainViewModel) {
     InfoCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Онлайн помощ", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Switch(checked = vm.onlineEnabled, onCheckedChange = { vm.setOnline(it) })
+            Box(Modifier.weight(1f)) { CardTitle(androidx.compose.material.icons.Icons.Filled.Public, "Онлайн помощ", Palette.Info) }
+            Switch(
+                checked = vm.onlineEnabled,
+                onCheckedChange = { vm.setOnline(it) },
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedTrackColor = Palette.Primary,
+                    checkedThumbColor = androidx.compose.ui.graphics.Color.White,
+                    uncheckedTrackColor = Palette.SurfaceHigh,
+                    uncheckedBorderColor = Palette.Outline,
+                ),
+            )
         }
-        Text(onlineExplanation(vm.onlineSends), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+        Hint(onlineExplanation(vm.onlineSends))
         if (vm.onlineEnabled) {
             val at = vm.packsCheckedAt
-            Text(
+            Hint(
                 if (at == 0L) "Данните още не са проверявани за обновления."
                 else "Последна проверка за обновени данни: " +
                     java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.US).format(java.util.Date(at)),
-                style = MaterialTheme.typography.bodySmall,
+                color = Palette.Text,
             )
-            TextButton(onClick = { vm.maybeUpdatePacks(force = true) }, enabled = !vm.packsUpdating) {
-                Text(if (vm.packsUpdating) "Проверка…" else "Провери за обновени данни")
-            }
+            LinkButton(
+                if (vm.packsUpdating) "Проверка…" else "Провери за обновени данни",
+                onClick = { vm.maybeUpdatePacks(force = true) },
+                enabled = !vm.packsUpdating,
+            )
         }
     }
 }
@@ -74,8 +86,8 @@ fun OnlineSettingCard(vm: MainViewModel) {
 fun OnlineBusyNote(vm: MainViewModel) {
     if (!vm.onlineBusy) return
     Row(verticalAlignment = Alignment.CenterVertically) {
-        androidx.compose.material3.CircularProgressIndicator(Modifier.width(14.dp), strokeWidth = 2.dp)
+        androidx.compose.material3.CircularProgressIndicator(Modifier.width(14.dp), strokeWidth = 2.dp, color = Palette.Primary)
         Spacer(Modifier.width(8.dp))
-        Text("Търсене на допълнителни данни онлайн…", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+        Hint("Търсене на допълнителни данни онлайн…")
     }
 }

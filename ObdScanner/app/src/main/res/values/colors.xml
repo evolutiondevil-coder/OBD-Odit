@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#FF101418</color>
-    <color name="icon_bg">#FF1565C0</color>
+    <!-- Night navy of the app background (also the window while the app starts). -->
+    <color name="bg">#FF070D1F</color>
+    <!-- Navy of the logo, behind the launcher icon. -->
+    <color name="icon_bg">#FF1C3257</color>
 </resources>

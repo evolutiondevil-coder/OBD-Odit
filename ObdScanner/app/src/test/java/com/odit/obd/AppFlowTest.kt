@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.odit.obd.ui.tidy
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -49,17 +50,18 @@ class AppFlowTest {
     private fun waitForText(text: String, timeoutMs: Long = 120_000) {
         var waited = 0L
         while (waited < timeoutMs) {
-            if (compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()) return
+            if (compose.onAllNodesWithText(text.tidy(), substring = true).fetchSemanticsNodes().isNotEmpty()) return
             pump(100)
             waited += 100
         }
+        shot("fail_" + text.take(12).replace(' ', '_'))
         fail("Text not shown: $text")
     }
 
     private fun waitWhileBusy(text: String, timeoutMs: Long = 120_000) {
         var waited = 0L
         while (waited < timeoutMs) {
-            if (compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty()) return
+            if (compose.onAllNodesWithText(text.tidy(), substring = true).fetchSemanticsNodes().isEmpty()) return
             pump(100)
             waited += 100
         }
@@ -76,7 +78,7 @@ class AppFlowTest {
     }
 
     private fun click(text: String) {
-        compose.onNodeWithText(text).performScrollTo().performClick()
+        compose.onNodeWithText(text.tidy()).performScrollTo().performClick()
         pump()
     }
 
@@ -93,33 +95,33 @@ class AppFlowTest {
 
         click("Демо режим (без автомобил)")
         waitForText("Обикновен автомобил")
-        compose.onNodeWithText("Обикновен автомобил").performClick()
+        compose.onNodeWithText("Обикновен автомобил".tidy()).performScrollTo().performClick()
         pump()
         waitForText("Volkswagen")
         waitWhileBusy("Четене на данни")
         waitWhileBusy("Търсене на допълнителни данни онлайн")
         shot("02_home")
 
-        compose.onNodeWithText("Грешки на двигателя").performClick()
+        compose.onNodeWithText("Грешки на двигателя".tidy()).performScrollTo().performClick()
         waitForText("P0301")
         waitWhileBusy("Четене на грешките")
         shot("03_dtc")
         back()
 
-        compose.onNodeWithText("Всички модули").performClick()
+        compose.onNodeWithText("Всички модули".tidy()).performScrollTo().performClick()
         waitForText("Бързо")
         click("Бързо")
         waitForText("Намерени модули")
         shot("04_modules")
         back()
 
-        compose.onNodeWithText("Данни на живо").performClick()
+        compose.onNodeWithText("Данни на живо".tidy()).performScrollTo().performClick()
         waitForText("об/мин")
         pump(2_000)
         shot("05_live")
         back()
 
-        compose.onNodeWithText("Готовност").performClick()
+        compose.onNodeWithText("Готовност".tidy()).performScrollTo().performClick()
         waitForText("Неготови монитори")
         shot("06_readiness")
         back()
@@ -139,8 +141,8 @@ class AppFlowTest {
         waitForText("Търси адаптери")
         pump(300)
         val button = if (enable) "Включи" else "Не, без интернет"
-        if (compose.onAllNodesWithText(button).fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNodeWithText(button).performClick()
+        if (compose.onAllNodesWithText(button.tidy()).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithText(button.tidy()).performClick()
             pump()
         }
     }
@@ -151,10 +153,10 @@ class AppFlowTest {
         click("Демо режим (без автомобил)")
         waitForText(title)
         if (!online) {
-            compose.onNodeWithText("Симулирай интернет (онлайн помощ)").performClick()
+            compose.onNodeWithText("Симулирай интернет (онлайн помощ)".tidy()).performClick()
             pump()
         }
-        compose.onNodeWithText(title).performClick()
+        compose.onNodeWithText(title.tidy()).performScrollTo().performClick()
         pump()
         waitForText("Грешки на двигателя")
         waitWhileBusy("Свързване")
@@ -167,7 +169,7 @@ class AppFlowTest {
         startDemo("VIN само в друг модул")
         waitForText("не е намерен")
         shot("10_vin_missing")
-        compose.onNodeWithText("Всички модули").performClick()
+        compose.onNodeWithText("Всички модули".tidy()).performScrollTo().performClick()
         click("Бързо")
         waitForText("Намерени модули")
         back()
@@ -179,7 +181,7 @@ class AppFlowTest {
     @Test
     fun conflictingVinsAreShown() {
         startDemo("Различни VIN в модулите")
-        compose.onNodeWithText("Всички модули").performClick()
+        compose.onNodeWithText("Всички модули".tidy()).performScrollTo().performClick()
         click("Бързо")
         waitForText("Намерени модули")
         back()
@@ -213,9 +215,9 @@ class AppFlowTest {
     }
 
     private fun clearFromHome() {
-        compose.onNodeWithText("Изтрий грешките").performClick()
+        compose.onNodeWithText("Изтрий грешките".tidy()).performScrollTo().performClick()
         waitForText("Изтриване на грешките?")
-        compose.onNodeWithText("Изтрий").performClick()
+        compose.onNodeWithText("Изтрий".tidy()).performClick()
         pump()
         waitWhileBusy("Изтриване")
         waitWhileBusy("Проверка на модулите")
@@ -224,25 +226,25 @@ class AppFlowTest {
 
     /** Scrolls the lazy list of the current screen to a button and taps it. */
     private fun clickInList(text: String) {
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text.tidy()))
         pump()
-        compose.onNodeWithText(text).performClick()
+        compose.onNodeWithText(text.tidy()).performClick()
         pump()
     }
 
     @Test
     fun clearedModuleRowsDisappear() {
         startDemo("Обикновен автомобил", online = false)
-        compose.onNodeWithText("Всички модули").performClick()
+        compose.onNodeWithText("Всички модули".tidy()).performScrollTo().performClick()
         click("Бързо")
         waitForText("Намерени модули: 7 · с грешки: 6")
         clickInList("Изтрий грешките във всички модули")
         waitForText("Изтриване в 6 модула?")
-        compose.onNodeWithText("Изтрий").performClick()
+        compose.onNodeWithText("Изтрий".tidy()).performClick()
         pump()
         waitWhileBusy("Изтриване")
         waitWhileBusy("Четене")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Грешките са изтрити (7)."))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Грешките са изтрити (7).".tidy()))
         waitForText("Намерени модули: 7 · с грешки: 0")
         assertTrue(compose.onAllNodesWithText("Изтрий грешките в този модул").fetchSemanticsNodes().isEmpty())
         shot("16_modules_cleared")
@@ -264,9 +266,9 @@ class AppFlowTest {
         answerIntro(false)
         click("Демо режим (без автомобил)")
         waitForText("Стара кола без OBD2")
-        compose.onNodeWithText("Симулирай интернет (онлайн помощ)").performClick()
+        compose.onNodeWithText("Симулирай интернет (онлайн помощ)".tidy()).performClick()
         pump()
-        compose.onNodeWithText("Стара кола без OBD2").performClick()
+        compose.onNodeWithText("Стара кола без OBD2".tidy()).performScrollTo().performClick()
         pump()
         waitForText("Няма връзка с автомобила", timeoutMs = 300_000)
         // Its engine wakes up on the K-line but ignores OBD requests (like the real Scénic I).
@@ -276,7 +278,7 @@ class AppFlowTest {
         // The VIN field is right there; the VIN identifies the car.
         compose.onNode(hasSetTextAction()).performTextInput("VF1JA0B0521234567")
         pump()
-        compose.onNodeWithText("Търси").performClick()
+        compose.onNodeWithText("Търси".tidy()).performScrollTo().performClick()
         pump()
         waitForText("Scénic I (вероятно)")
         waitForText("между 1996–2003 (по модела)")
@@ -290,10 +292,10 @@ class AppFlowTest {
 
         clickInList("Изтрий грешките във всички модули")
         waitForText("Изтриване в 2 модула?")
-        compose.onNodeWithText("Изтрий").performClick()
+        compose.onNodeWithText("Изтрий".tidy()).performClick()
         pump()
         waitWhileBusy("Изтриване")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Грешките са изтрити (3)."))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Грешките са изтрити (3).".tidy()))
         waitForText("Намерени модули: 3 · с грешки: 0")
         shot("21_old_car_cleared")
     }
@@ -303,9 +305,9 @@ class AppFlowTest {
         answerIntro(false)
         click("Демо режим (без автомобил)")
         waitForText("Стар VW (K-line)")
-        compose.onNodeWithText("Симулирай интернет (онлайн помощ)").performClick()
+        compose.onNodeWithText("Симулирай интернет (онлайн помощ)".tidy()).performClick()
         pump()
-        compose.onNodeWithText("Стар VW (K-line)").performClick()
+        compose.onNodeWithText("Стар VW (K-line)".tidy()).performScrollTo().performClick()
         pump()
         waitForText("Няма връзка с автомобила", timeoutMs = 300_000)
 
@@ -316,7 +318,7 @@ class AppFlowTest {
 
         compose.onNode(hasSetTextAction()).performTextInput("WVWZZZ1JZ2W123456")
         pump()
-        compose.onNodeWithText("Търси").performClick()
+        compose.onNodeWithText("Търси".tidy()).performScrollTo().performClick()
         pump()
         waitForText("Golf IV / Bora (вероятно)")
         shot("22_old_vw_identified")
@@ -326,7 +328,7 @@ class AppFlowTest {
         waitForText("Намерени модули: 4", timeoutMs = 600_000)
         waitForText("VAG 16684 / P0300")
         shot("23_old_vw_modules")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("стария протокол на VW (KW1281)", substring = true))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("стария протокол на VW (KW1281)".tidy(), substring = true))
         pump()
         waitForText("стария протокол на VW (KW1281)")
         shot("24_old_vw_kw1281")
