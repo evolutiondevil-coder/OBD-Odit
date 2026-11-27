@@ -573,7 +573,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // else that of the car last seen with this adapter.
             val fromGarage = car?.protocol ?: lastDevice?.address?.takeIf { !demo }?.let { garage.lastForAdapter(it)?.protocol }
             val preferred = (fromGarage ?: prefs.getString("protocol", null)?.firstOrNull())?.let { ObdProtocol.fromCode(it) }
-            val p = s.connectVehicle(if (demo) null else preferred) { step -> busy = step }
+            // Protocols of the other cars seen with this adapter, newest first.
+            val known = if (demo) emptyList() else lastDevice?.address?.let { a ->
+                runCatching { garage.all() }.getOrDefault(emptyList()).filter { it.adapter == a }.mapNotNull { c -> c.protocol?.let { ObdProtocol.fromCode(it) } }
+            }.orEmpty()
+            val p = s.connectVehicle(if (demo) null else preferred, known) { step -> busy = step }
             protocol = p
             connectAttempts = s.attempts
             if (!demo) prefs.edit().putString("protocol", p.code.toString()).apply()

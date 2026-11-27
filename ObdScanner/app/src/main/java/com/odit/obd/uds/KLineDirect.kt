@@ -392,7 +392,7 @@ class KLineDirect(private val s: ObdSession) {
         var ident: String? = null
         for (r in identReqs) {
             val sid = r.substring(0, 2).toInt(16)
-            ident = request(r, sid)?.takeIf { nrc(it) == null }?.let { asciiRuns(it.data.drop(2)) }
+            ident = request(r, sid)?.takeIf { nrc(it) == null }?.let { renaultIdent(it.data) ?: asciiRuns(it.data.drop(2)) }
             if (ident != null) break
         }
         val vin = (if (vag) null else request("2181", 0x21)?.takeIf { nrc(it) == null }?.let { VinParser.vinFromBytes(it.data.drop(2)) })
@@ -418,6 +418,7 @@ class KLineDirect(private val s: ObdSession) {
                 older != null -> dtcs = if (vag) parseVag(older.data) else parseRecords(older.data, raw = true)
                 opened.first == null && ident == null && vin == null && renault == null && by18 == null ->
                     error = silentText(opened.keyWords)
+                !vag && ident != null && renault != null && nrc(renault) == 0x11 && nrc(by18) == 0x11 -> error = RENAULT_OWN_TEXT
                 else -> error = refusedText(nrc(by18))
             }
         }
@@ -464,6 +465,30 @@ class KLineDirect(private val s: ObdSession) {
                     ?: "връзката с него не се осъществи") +
                 ". Вероятно говори стар протокол на производителя (при VW — KW1281), който адаптерът в режим " +
                 "ELM327 не поддържа."
+
+        /**
+         * Real Scénic I engine (address 7A, Renault "ISO8"): it identifies itself with 21 80 but answers
+         * "service not supported" to every standard way of reading trouble codes (17, 18, 13).
+         */
+        const val RENAULT_OWN_TEXT =
+            "Компютърът отговаря и се представя, но не поддържа нито един стандартен начин за четене на грешки " +
+                "(услуги 17, 18 и 13). Тези компютри на Renault показват грешките само в собствения формат на " +
+                "марката, за който трябва базата данни на Renault (CLIP или подобен уред)."
+
+        /**
+         * Renault's identification (21 80): the part number in BCD ("77 00 11 46 44" = 7700114644), then
+         * a short version text. Null when the answer does not look like one.
+         */
+        fun renaultIdent(data: IntArray): String? {
+            if (data.size < 7 || data[0] != 0x61 || data[1] != 0x80) return null
+            val part = data.slice(2..6)
+            if (part[0] != 0x77 && part[0] != 0x82) return null
+            if (part.any { (it shr 4) > 9 || (it and 0x0F) > 9 }) return null
+            val number = part.joinToString("") { "%02X".format(it) }
+            // Only the first readable piece (a version such as "037"): what follows is binary.
+            val rest = asciiRuns(data.drop(7))?.split(' ')?.firstOrNull()
+            return "Renault № $number" + (rest?.let { " · $it" } ?: "")
+        }
 
         /** A unit that talks KWP2000 but refuses to give its trouble codes. */
         fun refusedText(nrc: Int?): String =

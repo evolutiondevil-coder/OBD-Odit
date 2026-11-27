@@ -97,6 +97,23 @@ class ObdSessionTest {
         assertEquals(ObdProtocol.CAN_11_500, p)
     }
 
+    /**
+     * Real logs (2.1): the adapter was last used on a Clio IV (CAN), then on a Golf IV (ISO 9141). The
+     * Golf was tried only after the slow automatic search and failed. The protocols of the other cars
+     * seen with the adapter now come right after the quick CAN checks.
+     */
+    @Test
+    fun otherCarsOfTheAdapterAreTriedBeforeTheAutomaticSearch() = runBlocking {
+        val sim = SimulatedElm('3', 20, com.odit.obd.sim.DemoScenario.NORMAL, false, 0.05)
+        val log = CommLog()
+        val s = ObdSession(Elm327(sim, log), log).also { it.timeScale = 0.05 }
+        s.initAdapter()
+        val p = s.connectVehicle(ObdProtocol.CAN_11_500, listOf(ObdProtocol.ISO_9141)) {}
+        assertEquals(ObdProtocol.ISO_9141, p)
+        assertTrue(s.attempts.none { it.protocol == ObdProtocol.AUTO })
+        assertEquals(ObdProtocol.ISO_9141, s.attempts.last().protocol)
+    }
+
     @Test
     fun readsStoredPendingPermanentFromAllEcus() = runBlocking {
         val (s, _) = connected()

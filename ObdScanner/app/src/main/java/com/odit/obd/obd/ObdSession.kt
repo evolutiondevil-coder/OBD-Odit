@@ -113,30 +113,40 @@ class ObdSession(
     }
 
     /** Finds the protocol of the car. [preferred] is the one that worked last time, tried first. */
-    suspend fun connectVehicle(preferred: ObdProtocol?, progress: (String) -> Unit): ObdProtocol {
+    /**
+     * Finds the car's protocol. [preferred] is the one used last; [known] are those of the other cars
+     * seen with this adapter: the user may own several (real logs: a Clio IV on CAN, then a Golf IV on
+     * ISO 9141 with the same adapter — the Golf was only tried after the slow automatic search).
+     */
+    suspend fun connectVehicle(preferred: ObdProtocol?, known: List<ObdProtocol> = emptyList(), progress: (String) -> Unit): ObdProtocol {
         vehicleConnected = false
         supportedCache = null
         attemptLog.clear()
         attempts = emptyList()
         val tried = mutableSetOf<ObdProtocol>()
         try {
+            val remembered = (listOfNotNull(preferred) + known).filter { it != ObdProtocol.AUTO }.distinct()
             if (preferred != null && preferred.isCan) {
                 progress("Опит с последния протокол: ${preferred.title}…")
                 tried += preferred
                 if (tryProtocol(preferred, 12_000)) return finishDetection(preferred)
             }
             // CAN answers (or fails) in a fraction of a second, a K-line wake-up takes seconds: so a car
-            // with CAN is found at once even when the adapter was last used on an old car.
-            if (preferred != null && preferred != ObdProtocol.AUTO && !preferred.isCan) {
+            // with CAN is found at once even when the adapter was last used on an old car, and the
+            // K-line protocols of the cars seen with this adapter come before the slow general search.
+            if (remembered.isNotEmpty()) {
                 for (p in QUICK_CAN) {
                     if (p in tried) continue
                     progress("Бърза проверка: ${p.title}…")
                     tried += p
                     if (tryProtocol(p, 6_000)) return finishDetection(p)
                 }
-                progress("Опит с последния протокол: ${preferred.title}…")
-                tried += preferred
-                if (tryProtocol(preferred, 12_000)) return finishDetection(preferred)
+                for (p in remembered) {
+                    if (p in tried) continue
+                    progress("Опит с познат протокол: ${p.title}…")
+                    tried += p
+                    if (tryProtocol(p, 12_000)) return finishDetection(p)
+                }
             }
 
             progress("Автоматично търсене на протокол…")

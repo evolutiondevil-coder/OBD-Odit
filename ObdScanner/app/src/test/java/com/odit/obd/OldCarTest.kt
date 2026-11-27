@@ -116,4 +116,16 @@ class OldCarTest {
         val short = ResponseParser.parse(listOf("82 F1 7A 50 C0 FD"), ObdProtocol.KWP_FAST).single()
         assertEquals(listOf(0x50, 0xC0), short.data.toList())
     }
+
+    /** Real Scénic I engine (7A): 21 80 gives the part number in BCD, then a short text. */
+    @Test
+    fun renaultIdentificationShowsThePartNumber() {
+        val data = intArrayOf(
+            0x61, 0x80, 0x77, 0x00, 0x11, 0x46, 0x44, 0x04, 0x30, 0x33, 0x37, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0xCD, 0x3B, 0x41, 0x36, 0x01, 0x6C, 0x2A, 0x12, 0x98,
+        )
+        assertEquals("Renault № 7700114644 · 037", com.odit.obd.uds.KLineDirect.renaultIdent(data))
+        // Not a Renault part number: left to the general reading.
+        assertEquals(null, com.odit.obd.uds.KLineDirect.renaultIdent(intArrayOf(0x61, 0x80, 0x41, 0x42, 0x43, 0x44, 0x45)))
+    }
 }
