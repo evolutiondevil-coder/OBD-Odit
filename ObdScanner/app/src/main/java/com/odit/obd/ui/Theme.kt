@@ -121,7 +121,7 @@ fun String.tidy(): String = this
     .replace("K-line", "K‑line")
     .replace("K-линия", "K‑линия")
     .replace(Regex("""(\d)-(\d)""")) { "${it.groupValues[1]}‑${it.groupValues[2]}" }
-    .replace(Regex("""(\d) (V|с|мс|сек|мин|ч|%|°C|км/ч|об/мин|dBm|kPa|g/s|кПа|л/ч|бода)(?![\p{L}])""")) {
+    .replace(Regex("""(\d) (V|с|мс|сек|мин|ч|%|°C|км/ч|об/мин|dBm|kPa|g/s|кПа|л/ч|бода|км|дни|ден|месеца|месец)(?![\p{L}])""")) {
         "${it.groupValues[1]}$NBSP${it.groupValues[2]}"
     }
 

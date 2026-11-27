@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
@@ -133,6 +134,7 @@ private fun historyText(h: ScanRecord): String {
         ScanRecord.OBD -> "Грешки на двигателя"
         ScanRecord.MODULES -> "Сканиране на модулите"
         ScanRecord.CLEAR -> "Изтриване"
+        ScanRecord.SERVICE -> return "${dateFmt.format(Date(h.time))} · Обслужване${h.note?.let { " ($it)" }.orEmpty()}"
         else -> h.kind
     }
     val codes = if (h.codes.isEmpty()) "няма грешки" else h.codes.joinToString(", ")
@@ -188,6 +190,8 @@ fun GarageScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
                         if (c.modules.isNotEmpty()) {
                             KeyValue("Модули", c.modules.joinToString { it.name ?: it.ident ?: it.header })
                         }
+                        KeyValue("Обслужване", serviceLine(c.service.status()))
+                        LinkButton("Обслужване и напомняне", onClick = { vm.openService(c.id) }, icon = Icons.Filled.Build)
                         SectionTitle("История (${c.history.size})")
                         for (h in c.history.reversed().take(20)) {
                             Hint(historyText(h), color = Palette.Text)

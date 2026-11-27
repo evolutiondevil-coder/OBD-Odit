@@ -16,6 +16,7 @@ data class ScanRecord(val time: Long, val kind: String, val codes: List<String>,
         const val OBD = "obd"
         const val MODULES = "modules"
         const val CLEAR = "clear"
+        const val SERVICE = "service"
     }
 }
 
@@ -44,6 +45,8 @@ data class CarRecord(
     val lastSeen: Long = System.currentTimeMillis(),
     /** The VIN was typed by the user because the car did not report one. */
     val vinManual: Boolean = false,
+    /** Service reminder kept by the app. */
+    val service: ServicePlan = ServicePlan(),
 ) {
     companion object {
         fun idForVin(vin: String) = "vin-$vin"
@@ -134,6 +137,7 @@ class Garage(private val dir: File) {
             })
             put("lastSeen", c.lastSeen)
             if (c.vinManual) put("vinManual", true)
+            if (c.service != ServicePlan()) put("service", ServicePlan.toJson(c.service))
         }
 
         private fun JSONObject.str(k: String): String? = if (has(k) && !isNull(k)) getString(k) else null
@@ -168,6 +172,7 @@ class Garage(private val dir: File) {
                 },
                 lastSeen = o.optLong("lastSeen"),
                 vinManual = o.optBoolean("vinManual"),
+                service = o.optJSONObject("service")?.let { runCatching { ServicePlan.fromJson(it) }.getOrNull() } ?: ServicePlan(),
             )
         }
 

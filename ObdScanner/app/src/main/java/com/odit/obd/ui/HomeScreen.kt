@@ -110,9 +110,12 @@ fun HomeScreen(vm: MainViewModel, snackbar: SnackbarHostState, onExportLog: () -
                 { Tile("Терминал", "Команди към адаптера", Icons.Filled.Terminal, Palette.Muted, true, it) { vm.open(Screen.TERMINAL) } },
             )
 
+            SectionTitle("Поддръжка")
+            ServiceSummaryCard(vm.car) { vm.openService() }
+
             Hint(
-                "Сервизните нулирания (масло, DPF, спирачки) и тестовете на компоненти са различни за всяка марка " +
-                    "и не са включени — за тях използвайте приложението на производителя.",
+                "Регенерацията на DPF, сервизният режим на спирачките и тестовете на компоненти са различни за всяка марка " +
+                    "и не са включени — за тях използвайте уреда на производителя.",
                 modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
             )
         }

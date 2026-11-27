@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
                     onShare = ::share,
                     onSearch = ::searchWeb,
                     onExportLog = ::exportLog,
+                    onOpenUrl = ::openUrl,
                 )
             }
         }
@@ -117,6 +118,14 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent.createChooser(send, "Изпрати лога"))
         } catch (e: Exception) {
             vm.message = "Неуспешен експорт: ${e.message}"
+        }
+    }
+
+    private fun openUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: ActivityNotFoundException) {
+            vm.message = "Няма инсталиран браузър."
         }
     }
 

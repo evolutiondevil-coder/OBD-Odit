@@ -136,6 +136,38 @@ class AppFlowTest {
         waitForText("Лампата на двигателя не свети")
     }
 
+    @Test
+    fun serviceReminder() {
+        startDemo("Обикновен автомобил", online = false)
+        click("Обслужване")
+        waitForText("Напомнянето не е настроено")
+        waitForText("Колата не съобщава километража, но брои изминатото")
+        shot("20_service_empty")
+
+        click("Въведи пробега")
+        compose.onNode(hasSetTextAction()).performTextInput("123456")
+        pump()
+        click("Запази")
+        waitForText("въведен")
+
+        click("Въведи от таблото")
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("30")
+        pump()
+        click("Запази")
+        waitForText("След 30 дни")
+        waitForText("Следва съобщението на таблото")
+        shot("21_service_due")
+
+        click("Обслужването е направено")
+        waitForText("Пробег при обслужването")
+        click("Запомни")
+        waitForText(com.odit.obd.ui.km(123_456) + ", ")
+        waitForText("След " + com.odit.obd.ui.km(15_000))
+        shot("22_service_done")
+        back()
+        waitForText("Грешки на двигателя")
+    }
+
     /** The first-run "Онлайн помощ" question (shown only while it has not been answered). */
     private fun answerIntro(enable: Boolean) {
         waitForText("Търси адаптери")

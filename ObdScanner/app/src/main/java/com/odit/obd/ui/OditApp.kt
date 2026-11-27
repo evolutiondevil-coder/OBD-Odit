@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalView
 private fun Screen.depth(): Int = when (this) {
     Screen.CONNECT -> 0
     Screen.HOME -> 1
+    Screen.SERVICE -> 3
     else -> 2
 }
 
@@ -29,6 +30,7 @@ fun OditApp(
     onShare: (String) -> Unit,
     onSearch: (String) -> Unit,
     onExportLog: () -> Unit,
+    onOpenUrl: (String) -> Unit = {},
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(vm.message) {
@@ -74,6 +76,7 @@ fun OditApp(
                 Screen.INFO -> InfoScreen(vm, snackbar, onExportLog)
                 Screen.TERMINAL -> TerminalScreen(vm, snackbar, onExportLog)
                 Screen.GARAGE -> GarageScreen(vm, snackbar)
+                Screen.SERVICE -> ServiceScreen(vm, snackbar, onOpenUrl)
             }
         }
     }

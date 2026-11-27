@@ -52,6 +52,8 @@ import com.odit.obd.garage.CarRecord
 import com.odit.obd.garage.Garage
 import com.odit.obd.garage.SavedModule
 import com.odit.obd.garage.ScanRecord
+import com.odit.obd.garage.OdoSource
+import com.odit.obd.garage.ServicePlan
 import com.odit.obd.vehicle.UserVehicle
 import com.odit.obd.vehicle.VehicleDecoder
 import com.odit.obd.vehicle.VehicleIdentity
@@ -77,7 +79,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Screen { CONNECT, HOME, DTC, MODULES, LIVE, READINESS, FREEZE, INFO, TERMINAL, GARAGE }
+enum class Screen { CONNECT, HOME, DTC, MODULES, LIVE, READINESS, FREEZE, INFO, TERMINAL, GARAGE, SERVICE }
 
 enum class LinkMode(val title: String) { AUTO("Авто"), BLE("BLE"), CLASSIC("Класически") }
 
@@ -397,7 +399,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------- navigation
 
     fun open(target: Screen) {
-        val needsVehicle = target !in setOf(Screen.CONNECT, Screen.HOME, Screen.TERMINAL, Screen.INFO, Screen.GARAGE)
+        val needsVehicle = target !in setOf(Screen.CONNECT, Screen.HOME, Screen.TERMINAL, Screen.INFO, Screen.GARAGE, Screen.SERVICE)
         // Modules can also be reached directly over the K-line when standard OBD got no answer.
         val allowed = vehicleReady || (target == Screen.MODULES && adapterReady)
         if (needsVehicle && !allowed) {
@@ -427,6 +429,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Screen.CONNECT, Screen.HOME -> false
         Screen.GARAGE -> {
             closeGarage()
+            true
+        }
+        Screen.SERVICE -> {
+            if (serviceFrom == Screen.GARAGE) open(Screen.GARAGE) else if (session != null) open(Screen.HOME) else closeGarage()
             true
         }
         else -> {
@@ -623,6 +629,109 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val r = soft { s.readiness() }
         overview = overview.copy(voltage = voltage, readiness = r)
         applyVin(report)
+        soft { readDistance(s) }
+        remindService()
+    }
+
+    private var serviceReminded = false
+
+    /** Once per connection: the service is due soon or overdue. */
+    private fun remindService() {
+        if (serviceReminded) return
+        val st = car?.service?.status() ?: return
+        if (st.level != com.odit.obd.garage.ServiceLevel.SOON && st.level != com.odit.obd.garage.ServiceLevel.OVERDUE) return
+        serviceReminded = true
+        message = "Обслужване: " + serviceLine(st).replaceFirstChar { it.lowercase() }
+    }
+
+    // --------------------------------------------------------------- service
+
+    /** Distance the engine control unit counted since the codes were cleared (PID 31), from this connection. */
+    var distanceCounter by mutableStateOf<Int?>(null)
+        private set
+
+    /** The car reports its odometer itself (PID A6). */
+    var carHasOdometer by mutableStateOf(false)
+        private set
+
+    /** The car whose service screen is open (the connected one, or one from the garage). */
+    var serviceCarId by mutableStateOf<String?>(null)
+        private set
+    private var serviceFrom = Screen.HOME
+
+    val serviceCar: CarRecord?
+        get() = serviceCarId?.let { id -> car?.takeIf { it.id == id } ?: garageCars.firstOrNull { it.id == id } }
+
+    /** True when the service screen shows the car connected now. */
+    val serviceCarConnected: Boolean get() = serviceCarId != null && car?.id == serviceCarId && vehicleReady
+
+    /**
+     * Reads what the car counts: its odometer (newer cars) or the km since the codes were cleared,
+     * which moves on the odometer typed by the user. Standard OBD has no service counter.
+     */
+    private suspend fun readDistance(s: ObdSession) {
+        val supported = s.supportedPids(1)
+        val odo = if (0xA6 in supported) soft { s.readPid(0xA6) } else null
+        val counter = if (0x31 in supported) soft { s.readPid(0x31) }?.toInt() else null
+        carHasOdometer = odo != null && odo > 0
+        distanceCounter = counter
+        if (carHasOdometer || counter != null) updateCar { it.copy(service = it.service.fromCar(odo, counter)) }
+    }
+
+    fun openService(id: String? = car?.id) {
+        if (id == null) {
+            message = "Първо се свържете с колата или я изберете от гаража."
+            return
+        }
+        if (screen == Screen.LIVE) stopLive()
+        serviceFrom = screen
+        serviceCarId = id
+        screen = Screen.SERVICE
+    }
+
+    private fun updateService(change: (ServicePlan) -> ServicePlan) {
+        val id = serviceCarId ?: return
+        if (car?.id == id) {
+            updateCar { it.copy(service = change(it.service)) }
+        } else {
+            val c = garage.get(id) ?: return
+            runCatching { garage.save(c.copy(service = change(c.service))) }
+            refreshGarage()
+        }
+    }
+
+    /** Interval and last service as the user set them. */
+    fun saveServiceSettings(intervalKm: Int, intervalMonths: Int, lastKm: Int?, lastDate: Long?) =
+        updateService { it.copy(intervalKm = intervalKm, intervalMonths = intervalMonths, lastKm = lastKm, lastDate = lastDate) }
+
+    /** Odometer typed by the user; while connected, the km counter of the engine is the new starting point. */
+    fun setOdometer(km: Int) = updateService {
+        it.withOdometer(km, OdoSource.USER, counter = if (serviceCarConnected) distanceCounter else null)
+    }
+
+    /** What the cluster shows ("SERVICE DUE IN 30 DAYS", or km left). */
+    fun setFromCluster(days: Int?, km: Int?) = updateService { p ->
+        val now = System.currentTimeMillis()
+        p.copy(
+            dueDate = days?.let { ServicePlan.addDays(now, it) },
+            dueKm = km?.let { k -> p.odoKm?.let { it + k } },
+        )
+    }
+
+    fun clearClusterValues() = updateService { it.copy(dueDate = null, dueKm = null) }
+
+    fun serviceDone(km: Int?) {
+        updateService { it.done(km) }
+        val id = serviceCarId ?: return
+        val note = km?.let { "при " + String.format(java.util.Locale("bg"), "%,d", it) + " км" }
+        val record = ScanRecord(System.currentTimeMillis(), ScanRecord.SERVICE, emptyList(), note)
+        if (car?.id == id) {
+            updateCar { it.copy(history = (it.history + record).takeLast(Garage.MAX_HISTORY)) }
+        } else {
+            garage.get(id)?.let { c -> runCatching { garage.save(c.copy(history = (c.history + record).takeLast(Garage.MAX_HISTORY))) } }
+            refreshGarage()
+        }
+        message = "Обслужването е запомнено. Нулирайте и напомнянето на таблото — стъпките са на този екран."
     }
 
     /** Runs a read that may fail without stopping the caller; a lost connection still propagates. */
@@ -792,6 +901,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         overview = Overview()
         vehicle = VehicleIdentity.UNKNOWN
         car = null
+        distanceCounter = null
+        carHasOdometer = false
+        serviceReminded = false
         onlineBusy = false
         triedOnline.clear()
         dtc = DtcUi()
@@ -854,7 +966,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         op("Изтриване на грешките…") { s ->
             // Compare with what the car reports right now, not with a list that may be old.
             val before = (soft { s.readDtcs(0x03) + s.readDtcs(0x07) } ?: (dtc.stored + dtc.pending)).map { it.dtc.code }.distinct()
+            soft { readDistance(s) }
             val result = s.clearDtcs()
+            if (result.ok && distanceCounter != null) {
+                distanceCounter = 0
+                updateCar { it.copy(service = it.service.copy(counterKm = 0)) }
+            }
             delay(700) // the control unit needs a moment after clearing
             val stored = s.readDtcs(0x03)
             val pending = s.readDtcs(0x07)
