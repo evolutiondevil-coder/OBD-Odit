@@ -44,11 +44,25 @@ class ServiceTest {
         assertEquals(30, st.daysLeft)
         assertEquals(ServiceLevel.SOON, st.level)
         // Done: the cluster message no longer applies, the next one counts from today.
-        val done = p.done(104_500, now)
+        val done = p.done(104_500, null, now)
         assertNull(done.dueDate)
         assertEquals(119_500, done.nextKm)
         assertEquals(ServiceLevel.OK, done.status(now).level)
         assertEquals(104_500, done.odoKm)
+        assertNull(done.counterKm)
+    }
+
+    @Test
+    fun aServiceDoneDoesNotCountTheSameKmTwice() {
+        val p = ServicePlan().withOdometer(120_000, OdoSource.USER, now, counter = 1_000)
+        // Typed while connected: the engine counter now is the new starting point.
+        val done = p.done(120_400, counter = 1_400, now = now)
+        assertEquals(120_400, done.odoKm)
+        assertEquals(120_500, done.fromCar(null, 1_500, now).odoKm)
+        // Typed away from the car: the next connection only takes a starting point.
+        val away = p.done(120_400, counter = null, now = now)
+        assertEquals(120_400, away.fromCar(null, 1_500, now).odoKm)
+        assertEquals(120_500, away.fromCar(null, 1_500, now).fromCar(null, 1_600, now).odoKm)
     }
 
     @Test

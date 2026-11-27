@@ -721,7 +721,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearClusterValues() = updateService { it.copy(dueDate = null, dueKm = null) }
 
     fun serviceDone(km: Int?) {
-        updateService { it.done(km) }
+        val counter = if (serviceCarConnected) distanceCounter else null
+        updateService { it.done(km, counter) }
         val id = serviceCarId ?: return
         val note = km?.let { "при " + String.format(java.util.Locale("bg"), "%,d", it) + " км" }
         val record = ScanRecord(System.currentTimeMillis(), ScanRecord.SERVICE, emptyList(), note)

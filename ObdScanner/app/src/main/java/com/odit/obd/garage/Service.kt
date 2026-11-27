@@ -56,13 +56,17 @@ data class ServicePlan(
         return ServiceStatus(level, kmLeft, daysLeft)
     }
 
-    /** The service was done today at [km] (or at the last known odometer): the cluster's message no longer applies. */
-    fun done(km: Int?, now: Long = System.currentTimeMillis()): ServicePlan = copy(
+    /**
+     * The service was done today at [km] (or at the last known odometer): the cluster's message no longer
+     * applies. A typed [km] is also the odometer now; [counter] is the engine's km counter at this moment
+     * (null when not connected: the next connection only takes a new starting point).
+     */
+    fun done(km: Int?, counter: Int?, now: Long = System.currentTimeMillis()): ServicePlan = copy(
         lastKm = km ?: odoKm,
         lastDate = now,
         dueKm = null,
         dueDate = null,
-    ).let { p -> if (km != null) p.withOdometer(km, OdoSource.USER, now, counterKm) else p }
+    ).let { p -> if (km != null && km != odoKm) p.withOdometer(km, OdoSource.USER, now, counter) else p }
 
     fun withOdometer(km: Int, source: OdoSource, now: Long = System.currentTimeMillis(), counter: Int? = counterKm): ServicePlan =
         copy(odoKm = km, odoDate = now, odoSource = source, counterKm = counter)
