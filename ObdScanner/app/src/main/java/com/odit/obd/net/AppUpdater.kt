@@ -80,7 +80,7 @@ object AppUpdater {
                 connectTimeout = 10_000
                 readTimeout = 20_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "OditOBD (Android)")
+                setRequestProperty("User-Agent", "CheckOBD (Android)")
             }
             if (conn.responseCode !in 200..299) return@withContext false
             val total = conn.contentLengthLong

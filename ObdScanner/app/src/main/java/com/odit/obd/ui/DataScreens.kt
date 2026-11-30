@@ -350,7 +350,7 @@ fun InfoScreen(vm: MainViewModel, snackbar: SnackbarHostState, onExportLog: () -
                 if (vm.adapterReady) AdapterCheckCard(vm)
                 OnlineSettingCard(vm)
                 Hint(
-                    "Odit OBD чете стандартни OBD2 данни директно от колата и работи изцяло без интернет. Интернет се " +
+                    "Check OBD чете стандартни OBD2 данни директно от колата и работи изцяло без интернет. Интернет се " +
                         "ползва само ако е включена „Онлайн помощ“ — за допълване на данните за колата и за обновяване " +
                         "на таблиците. Няма реклами, анализи и проследяване.",
                     modifier = Modifier.padding(vertical = 8.dp),

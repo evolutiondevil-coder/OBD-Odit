@@ -53,33 +53,37 @@ fun OditApp(
         vm.back()
     }
 
-    if (!vm.onlineAsked && vm.screen == Screen.CONNECT) OnlineIntroDialog(vm)
+    if (!vm.onlineAsked && vm.screen == Screen.CONNECT && vm.splashDone) OnlineIntroDialog(vm)
 
-    AppBackground {
-        AnimatedContent(
-            targetState = vm.screen,
-            transitionSpec = {
-                val forward = targetState.depth() >= initialState.depth()
-                val dir = if (forward) 1 else -1
-                (slideInHorizontally(tween(320)) { w -> dir * w / 4 } + fadeIn(tween(320)))
-                    .togetherWith(slideOutHorizontally(tween(260)) { w -> -dir * w / 6 } + fadeOut(tween(200)))
-            },
-            label = "screens",
-        ) { screen ->
-            when (screen) {
-                Screen.CONNECT -> ConnectScreen(vm, snackbar, withBluetooth)
-                Screen.HOME -> HomeScreen(vm, snackbar, onExportLog)
-                Screen.DTC -> DtcScreen(vm, snackbar, onShare, onSearch)
-                Screen.MODULES -> ModulesScreen(vm, snackbar, onShare, onSearch)
-                Screen.LIVE -> LiveScreen(vm, snackbar)
-                Screen.READINESS -> ReadinessScreen(vm, snackbar)
-                Screen.FREEZE -> FreezeScreen(vm, snackbar)
-                Screen.INFO -> InfoScreen(vm, snackbar, onExportLog)
-                Screen.TERMINAL -> TerminalScreen(vm, snackbar, onExportLog)
-                Screen.GARAGE -> GarageScreen(vm, snackbar)
-                Screen.SERVICE -> ServiceScreen(vm, snackbar, onOpenUrl)
-                Screen.SETTINGS -> SettingsScreen(vm, snackbar, onOpenUrl, onInstallApk)
+    // The start animation lies over the app while it plays, then fades into it.
+    androidx.compose.foundation.layout.Box {
+        AppBackground {
+            AnimatedContent(
+                targetState = vm.screen,
+                transitionSpec = {
+                    val forward = targetState.depth() >= initialState.depth()
+                    val dir = if (forward) 1 else -1
+                    (slideInHorizontally(tween(320)) { w -> dir * w / 4 } + fadeIn(tween(320)))
+                        .togetherWith(slideOutHorizontally(tween(260)) { w -> -dir * w / 6 } + fadeOut(tween(200)))
+                },
+                label = "screens",
+            ) { screen ->
+                when (screen) {
+                    Screen.CONNECT -> ConnectScreen(vm, snackbar, withBluetooth)
+                    Screen.HOME -> HomeScreen(vm, snackbar, onExportLog)
+                    Screen.DTC -> DtcScreen(vm, snackbar, onShare, onSearch)
+                    Screen.MODULES -> ModulesScreen(vm, snackbar, onShare, onSearch)
+                    Screen.LIVE -> LiveScreen(vm, snackbar)
+                    Screen.READINESS -> ReadinessScreen(vm, snackbar)
+                    Screen.FREEZE -> FreezeScreen(vm, snackbar)
+                    Screen.INFO -> InfoScreen(vm, snackbar, onExportLog)
+                    Screen.TERMINAL -> TerminalScreen(vm, snackbar, onExportLog)
+                    Screen.GARAGE -> GarageScreen(vm, snackbar)
+                    Screen.SERVICE -> ServiceScreen(vm, snackbar, onOpenUrl)
+                    Screen.SETTINGS -> SettingsScreen(vm, snackbar, onOpenUrl, onInstallApk)
+                }
             }
         }
+        if (!vm.splashDone) SplashScreen(onDone = { vm.finishSplash() })
     }
 }

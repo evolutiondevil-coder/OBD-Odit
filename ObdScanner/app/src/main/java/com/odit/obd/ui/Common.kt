@@ -490,7 +490,7 @@ fun LogoMark(size: Dp, spinning: Boolean = false, modifier: Modifier = Modifier)
         }
         Image(
             painterResource(R.drawable.odit_logo),
-            contentDescription = "Odit OBD",
+            contentDescription = "Check OBD",
             modifier = Modifier.size(size).clip(RoundedCornerShape(size * 0.23f)),
         )
     }

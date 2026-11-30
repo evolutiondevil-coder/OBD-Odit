@@ -424,6 +424,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // --------------------------------------------------------------- settings
 
+    /** The start animation has played (not in screen tests, where it would cover the screen being tested). */
+    var splashDone by mutableStateOf(android.os.Build.FINGERPRINT == "robolectric")
+        private set
+
+    fun finishSplash() {
+        splashDone = true
+    }
+
+    /** For the screen test of the start animation. */
+    internal fun replaySplash() {
+        splashDone = false
+    }
+
     var themeMode by mutableStateOf(
         prefs.getString("theme", null)?.let { t -> runCatching { ThemeMode.valueOf(t) }.getOrNull() } ?: ThemeMode.NIGHT,
     )
@@ -486,7 +499,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         UpdateState.UpToDate
                     }
-                    if (!manual && update is UpdateState.Available) message = "Има нова версия на Odit OBD: ${r?.version}. Вижте „Настройки“."
+                    if (!manual && update is UpdateState.Available) message = "Има нова версия на Check OBD: ${r?.version}. Вижте „Настройки“."
                     if (!manual && update is UpdateState.UpToDate) update = UpdateState.Idle
                 }.onFailure { e ->
                     update = if (manual) UpdateState.Failed(e.message ?: "Неуспешна проверка.") else UpdateState.Idle
@@ -502,7 +515,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             else -> return
         }
         val app = getApplication<Application>()
-        val dest = File(File(app.cacheDir, "updates"), "OditOBD-${r.version}.apk")
+        val dest = File(File(app.cacheDir, "updates"), "CheckOBD-${r.version}.apk")
         update = UpdateState.Downloading(r, 0f)
         onlineScope.launch {
             var last = 0L
@@ -1003,7 +1016,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Text of the raw communication log for sharing. */
     fun exportLog(): String = log.export(
         linkedMapOf(
-            "app" to "Odit OBD ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            "app" to "Check OBD ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
             "exported" to SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()),
             "adapter" to listOf(adapterVersion, linkDescription).filter { it.isNotBlank() }.joinToString(" · "),
             "protocol" to (protocol?.let { "${it.code} ${it.title}" } ?: "—"),
@@ -1409,7 +1422,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun buildReport(): String = buildString {
         val now = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US).format(Date())
-        appendLine("Odit OBD — диагностичен отчет ($now)")
+        appendLine("Check OBD — диагностичен отчет ($now)")
         vehicle.shortName.ifBlank { null }?.let { appendLine("Автомобил: $it") }
         overview.vin?.let { appendLine("VIN: $it") }
         protocol?.let { appendLine("Протокол: ${it.title}") }

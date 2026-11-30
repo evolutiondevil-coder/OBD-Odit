@@ -301,7 +301,7 @@ fun ServiceScreen(vm: MainViewModel, snackbar: SnackbarHostState, onOpenUrl: (St
             Hint(
                 "Защо не с бутон от приложението: нулирането по OBD става с команда към таблото, която всяка марка " +
                     "пази в своята сервизна програма. Тя не е публична, а грешна команда може да повреди таблото, " +
-                    "затова Odit не изпраща такава.",
+                    "затова Check OBD не изпраща такава.",
                 modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
             )
         }

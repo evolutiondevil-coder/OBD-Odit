@@ -106,13 +106,13 @@ class MainActivity : ComponentActivity() {
         try {
             val dir = java.io.File(cacheDir, "logs").apply { mkdirs() }
             dir.listFiles()?.forEach { it.delete() } // keep only the latest export
-            val name = "odit-log-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date()) + ".txt"
+            val name = "checkobd-log-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date()) + ".txt"
             val file = java.io.File(dir, name)
             file.writeText(vm.exportLog())
             val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "Odit OBD лог")
+                putExtra(Intent.EXTRA_SUBJECT, "Check OBD лог")
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity() {
     /** Hands the downloaded update to Android's installer (it asks the user and keeps the app's data). */
     private fun installApk(apk: java.io.File) {
         if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
-            vm.message = "Разрешете на Odit OBD да инсталира приложения и натиснете „Инсталирай“ отново."
+            vm.message = "Разрешете на Check OBD да инсталира приложения и натиснете „Инсталирай“ отново."
             try {
                 startActivity(
                     Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")),

@@ -1,4 +1,4 @@
-name: Odit OBD APK
+name: Check OBD APK
 
 on:
   push:
@@ -28,7 +28,7 @@ jobs:
         run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
       - uses: actions/upload-artifact@v4
         with:
-          name: OditOBD-apk
+          name: CheckOBD-apk
           path: ObdScanner/app/build/outputs/apk/release/app-release.apk
       # Each new version is published as a GitHub release with its APK: the app looks there for updates
       # ("Настройки" → "Обновяване"). A version that already has a release is left alone.
@@ -42,9 +42,9 @@ jobs:
             echo "Release v$VER already exists"
             exit 0
           fi
-          cp app/build/outputs/apk/release/app-release.apk "OditOBD-$VER.apk"
+          cp app/build/outputs/apk/release/app-release.apk "CheckOBD-$VER.apk"
           awk -v v="$VER" 'index($0, "### Ново във версия " v) == 1 {f=1; next} /^##/ {f=0} f' README.md > notes.md
-          gh release create "v$VER" "OditOBD-$VER.apk" --title "Odit OBD $VER" --notes-file notes.md --target "$GITHUB_SHA"
+          gh release create "v$VER" "CheckOBD-$VER.apk" --title "Check OBD $VER" --notes-file notes.md --target "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

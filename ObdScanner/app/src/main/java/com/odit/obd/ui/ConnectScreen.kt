@@ -210,7 +210,7 @@ private fun Hero(spinning: Boolean) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         LogoMark(104.dp, spinning = spinning)
         Spacer(Modifier.height(4.dp))
-        Text("Odit OBD", style = MaterialTheme.typography.displaySmall, color = Palette.Text)
+        Text("Check OBD", style = MaterialTheme.typography.displaySmall, color = Palette.Text)
         Text(
             "Грешки, данни на живо и модули — с вашия OBD2 адаптер",
             style = MaterialTheme.typography.bodyMedium,

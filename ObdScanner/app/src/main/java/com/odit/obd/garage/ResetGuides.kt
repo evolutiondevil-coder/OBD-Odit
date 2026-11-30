@@ -130,7 +130,7 @@ data class ResetGuide(
                     "Изключете запалването.",
                 ),
                 note = "Така се нулират колите с постоянен интервал. При колите с LongLife (гъвкав) интервал таблото се " +
-                    "нулира само с VAG уред (адаптация на таблото), което Odit не прави.",
+                    "нулира само с VAG уред (адаптация на таблото), което Check OBD не прави.",
                 sure = false,
                 sources = listOf(
                     "https://igorweb.org/eng/resetting-service.html",

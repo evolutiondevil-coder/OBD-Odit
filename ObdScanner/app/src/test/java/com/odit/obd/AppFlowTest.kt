@@ -138,6 +138,24 @@ class AppFlowTest {
     }
 
     @Test
+    fun startAnimationPlaysThenOpensTheApp() {
+        answerIntro(false)
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { compose.activity.vm.replaySplash() }
+        compose.mainClock.advanceTimeBy(120)
+        shot("40_splash_start")
+        compose.mainClock.advanceTimeBy(900)
+        shot("41_splash_middle")
+        assertTrue(compose.onAllNodesWithText("Натиснете, за да продължите").fetchSemanticsNodes().isNotEmpty())
+        compose.mainClock.advanceTimeBy(com.odit.obd.ui.SPLASH_MS + 600)
+        compose.mainClock.autoAdvance = true
+        pump(300)
+        assertTrue(compose.activity.vm.splashDone)
+        assertTrue(compose.onAllNodesWithText("Натиснете, за да продължите").fetchSemanticsNodes().isEmpty())
+        waitForText("Търси адаптери")
+    }
+
+    @Test
     fun themesAndWhatsNew() {
         answerIntro(false)
         clickInList("Настройки и информация")

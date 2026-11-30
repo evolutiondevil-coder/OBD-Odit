@@ -48,6 +48,14 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            "2.5", "Check OBD",
+            listOf(
+                "Новото име на приложението: Check OBD.",
+                "Анимиран начален екран при всяко отваряне (около 1,5 секунди, пропуска се с докосване): логото, зелената стрелка около него, лампата на двигателя и отметката.",
+                "На Android 12 и по-нови системният начален екран е в същото тъмносиньо с логото, без бял проблясък.",
+            ),
+        ),
+        Release(
             "2.4", "Теми, настройки, обновяване",
             listOf(
                 "Нов екран „Настройки“: четири теми (като телефона, нощно синьо, черна за OLED екран, светла), онлайн помощ, „Какво ново“ и „За приложението“.",
@@ -155,7 +163,7 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onOpenUrl: (S
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         LogoMark(56.dp)
                         Column(Modifier.weight(1f)) {
-                            Text("Odit OBD", style = MaterialTheme.typography.titleLarge)
+                            Text("Check OBD", style = MaterialTheme.typography.titleLarge)
                             Hint("Версия $version")
                         }
                     }
