@@ -146,7 +146,7 @@ fun ServiceScreen(vm: MainViewModel, snackbar: SnackbarHostState, onOpenUrl: (St
                 .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            identity?.let { vehicleTitle(it) }?.let { Hint(it, color = Palette.Muted) }
+            identity?.let { carTitle(c, it) }?.let { Hint(it, color = Palette.Muted) }
 
             // ---- status
             AppearIn(0) {
@@ -312,7 +312,7 @@ private enum class Editor { ODO, CLUSTER, PLAN, DONE }
 
 /** Cancel and save under a form. */
 @Composable
-private fun FormButtons(confirm: String, enabled: Boolean, onSave: () -> Unit, onCancel: () -> Unit) {
+fun FormButtons(confirm: String, enabled: Boolean, onSave: () -> Unit, onCancel: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         SecondaryButton("Отказ", onClick = onCancel, modifier = Modifier.weight(1f), color = Palette.Muted)
         PrimaryButton(confirm, onClick = onSave, enabled = enabled, modifier = Modifier.weight(1f))

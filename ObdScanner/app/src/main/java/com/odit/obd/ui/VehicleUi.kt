@@ -81,12 +81,54 @@ fun VehicleRows(v: VehicleIdentity, showSources: Boolean = false) {
     if (v.make != null && v.country != null) KeyValue("Произход", v.country)
 }
 
+/** What the user typed about a car: a name of their own and corrections to make, model, year and engine. */
+class VehicleFormState(private val v: VehicleIdentity, user: UserVehicle, title: String?) {
+    var title by mutableStateOf(title.orEmpty())
+    var make by mutableStateOf(user.make ?: v.make?.value.orEmpty())
+    var model by mutableStateOf(user.model ?: v.model?.value.orEmpty())
+    var year by mutableStateOf((user.year ?: v.year?.value)?.toString().orEmpty())
+    var engine by mutableStateOf(user.engine ?: v.engine?.value.orEmpty())
+
+    /** Only values that differ from the automatic ones become corrections; an empty field clears one. */
+    fun user(): UserVehicle {
+        fun pick(text: String, auto: String?) = text.trim().takeIf { it.isNotEmpty() && it != auto }
+        return UserVehicle(
+            make = pick(make, v.make?.takeIf { it.confidence != Confidence.USER }?.value),
+            model = pick(model, v.model?.takeIf { it.confidence != Confidence.USER }?.value),
+            year = pick(year, v.year?.takeIf { it.confidence != Confidence.USER }?.value?.toString())?.toIntOrNull()
+                ?.takeIf { it in 1950..2100 },
+            engine = pick(engine, v.engine?.takeIf { it.confidence != Confidence.USER }?.value),
+        )
+    }
+
+    fun title(): String? = title.trim().ifBlank { null }
+}
+
 @Composable
-fun EditVehicleDialog(v: VehicleIdentity, user: UserVehicle, onSave: (UserVehicle) -> Unit, onDismiss: () -> Unit) {
-    var make by remember { mutableStateOf(user.make ?: v.make?.value.orEmpty()) }
-    var model by remember { mutableStateOf(user.model ?: v.model?.value.orEmpty()) }
-    var year by remember { mutableStateOf((user.year ?: v.year?.value)?.toString().orEmpty()) }
-    var engine by remember { mutableStateOf(user.engine ?: v.engine?.value.orEmpty()) }
+fun rememberVehicleForm(v: VehicleIdentity, user: UserVehicle, title: String?) =
+    remember(v, user, title) { VehicleFormState(v, user, title) }
+
+@Composable
+fun VehicleFormFields(f: VehicleFormState) {
+    OutlinedTextField(
+        f.title, { f.title = it.take(40) }, label = { Text("Заглавие (по желание)") }, placeholder = { Text("напр. Колата на татко") },
+        singleLine = true, colors = fieldColors(), modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(f.make, { f.make = it }, label = { Text("Марка") }, singleLine = true, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(f.model, { f.model = it }, label = { Text("Модел") }, singleLine = true, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(
+        f.year, { f.year = it.filter { c -> c.isDigit() }.take(4) }, label = { Text("Година") }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = fieldColors(), modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(f.engine, { f.engine = it }, label = { Text("Двигател (напр. 1.9 TDI)") }, singleLine = true, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
+}
+
+private const val FORM_HINT = "Заглавието се показва вместо марката и модела. Останалите полета поправят разчетеното " +
+    "от VIN и от интернет и имат предимство пред него. Празно поле връща автоматичната стойност."
+
+@Composable
+fun EditVehicleDialog(v: VehicleIdentity, user: UserVehicle, title: String?, onSave: (String?, UserVehicle) -> Unit, onDismiss: () -> Unit) {
+    val f = rememberVehicleForm(v, user, title)
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Surface,
@@ -94,38 +136,22 @@ fun EditVehicleDialog(v: VehicleIdentity, user: UserVehicle, onSave: (UserVehicl
         title = { Text("Данни за автомобила") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Hint(
-                    "Поправете каквото е грешно или липсва. Запомня се за тази кола и има предимство пред " +
-                        "разчетеното от VIN и от интернет. Празно поле връща автоматичната стойност.",
-                )
-                OutlinedTextField(make, { make = it }, label = { Text("Марка") }, singleLine = true, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(model, { model = it }, label = { Text("Модел") }, singleLine = true, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(
-                    year, { year = it.filter { c -> c.isDigit() }.take(4) }, label = { Text("Година") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = fieldColors(), modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(engine, { engine = it }, label = { Text("Двигател (напр. 1.9 TDI)") }, singleLine = true, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
+                Hint(FORM_HINT)
+                VehicleFormFields(f)
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                // Only values that differ from the automatic ones become corrections.
-                fun pick(text: String, auto: String?) = text.trim().takeIf { it.isNotEmpty() && it != auto }
-                onSave(
-                    UserVehicle(
-                        make = pick(make, v.make?.takeIf { it.confidence != Confidence.USER }?.value),
-                        model = pick(model, v.model?.takeIf { it.confidence != Confidence.USER }?.value),
-                        year = pick(year, v.year?.takeIf { it.confidence != Confidence.USER }?.value?.toString())?.toIntOrNull()
-                            ?.takeIf { it in 1950..2100 },
-                        engine = pick(engine, v.engine?.takeIf { it.confidence != Confidence.USER }?.value),
-                    ),
-                )
+                onSave(f.title(), f.user())
                 onDismiss()
             }) { Text("Запази", color = Palette.Primary) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отказ", color = Palette.Muted) } },
     )
 }
+
+/** The car's name: the user's own title, else make and model. */
+fun carTitle(c: CarRecord?, v: VehicleIdentity): String? = c?.title ?: vehicleTitle(v)
 
 private val dateFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US)
 
@@ -145,6 +171,7 @@ private fun historyText(h: ScanRecord): String {
 fun GarageScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
     var expanded by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf<CarRecord?>(null) }
+    var editing by remember { mutableStateOf<String?>(null) }
     Page(title = "Гараж", busy = null, snackbar = snackbar, onBack = { vm.closeGarage() }) { padding ->
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -169,7 +196,8 @@ fun GarageScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         GlowIcon(Icons.Filled.DirectionsCar, Palette.Accent)
                         Column(Modifier.weight(1f)) {
-                            Text((vehicleTitle(id) ?: c.name ?: "Автомобил").tidy(), style = MaterialTheme.typography.titleMedium)
+                            Text((carTitle(c, id) ?: c.name ?: "Автомобил").tidy(), style = MaterialTheme.typography.titleMedium)
+                            if (c.title != null) vehicleTitle(id)?.let { Hint(it) }
                             Text(
                                 c.vin ?: "без VIN",
                                 fontFamily = FontFamily.Monospace,
@@ -184,7 +212,16 @@ fun GarageScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
                             tint = Palette.Muted,
                         )
                     }
-                    if (expanded == c.id) {
+                    if (expanded == c.id && editing == c.id) {
+                        val f = rememberVehicleForm(id, c.user, c.title)
+                        Hint(FORM_HINT)
+                        VehicleFormFields(f)
+                        FormButtons(
+                            "Запази", true,
+                            onSave = { vm.editGarageCar(c.id, f.title(), f.user()); editing = null },
+                            onCancel = { editing = null },
+                        )
+                    } else if (expanded == c.id) {
                         VehicleRows(id)
                         c.protocol?.let { p -> com.odit.obd.elm.ObdProtocol.fromCode(p)?.let { KeyValue("Протокол", it.title) } }
                         if (c.modules.isNotEmpty()) {
@@ -196,7 +233,10 @@ fun GarageScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
                         for (h in c.history.reversed().take(20)) {
                             Hint(historyText(h), color = Palette.Text)
                         }
-                        LinkButton("Изтрий от гаража", onClick = { confirmDelete = c }, color = Palette.Bad, icon = Icons.Filled.Delete)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LinkButton("Редактирай", onClick = { editing = c.id }, icon = Icons.Filled.Edit)
+                            LinkButton("Изтрий от гаража", onClick = { confirmDelete = c }, color = Palette.Bad, icon = Icons.Filled.Delete)
+                        }
                     }
                 }
             }

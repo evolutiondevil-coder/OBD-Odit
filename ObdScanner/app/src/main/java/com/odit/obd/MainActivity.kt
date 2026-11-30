@@ -20,7 +20,7 @@ import java.net.URLEncoder
 
 class MainActivity : ComponentActivity() {
 
-    private val vm: MainViewModel by viewModels()
+    internal val vm: MainViewModel by viewModels()
     private var pending: (() -> Unit)? = null
 
     private val permissionLauncher =
@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
-            OditTheme {
+            OditTheme(vm.themeMode) {
                 OditApp(
                     vm = vm,
                     withBluetooth = ::withBluetooth,

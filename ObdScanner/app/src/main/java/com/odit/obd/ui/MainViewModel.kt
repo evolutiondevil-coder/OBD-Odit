@@ -79,7 +79,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Screen { CONNECT, HOME, DTC, MODULES, LIVE, READINESS, FREEZE, INFO, TERMINAL, GARAGE, SERVICE }
+enum class Screen { CONNECT, HOME, DTC, MODULES, LIVE, READINESS, FREEZE, INFO, TERMINAL, GARAGE, SERVICE, SETTINGS }
 
 enum class LinkMode(val title: String) { AUTO("Авто"), BLE("BLE"), CLASSIC("Класически") }
 
@@ -399,7 +399,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------- navigation
 
     fun open(target: Screen) {
-        val needsVehicle = target !in setOf(Screen.CONNECT, Screen.HOME, Screen.TERMINAL, Screen.INFO, Screen.GARAGE, Screen.SERVICE)
+        val needsVehicle = target !in setOf(Screen.CONNECT, Screen.HOME, Screen.TERMINAL, Screen.INFO, Screen.GARAGE, Screen.SERVICE, Screen.SETTINGS)
         // Modules can also be reached directly over the K-line when standard OBD got no answer.
         val allowed = vehicleReady || (target == Screen.MODULES && adapterReady)
         if (needsVehicle && !allowed) {
@@ -419,7 +419,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** The garage is reachable both before and after connecting. */
+    // --------------------------------------------------------------- settings
+
+    var themeMode by mutableStateOf(
+        prefs.getString("theme", null)?.let { t -> runCatching { ThemeMode.valueOf(t) }.getOrNull() } ?: ThemeMode.NIGHT,
+    )
+        private set
+
+    fun chooseTheme(mode: ThemeMode) {
+        themeMode = mode
+        prefs.edit().putString("theme", mode.name).apply()
+    }
+
+    /** The garage and the settings are reachable both before and after connecting. */
     fun closeGarage() {
         screen = if (session != null) Screen.HOME else Screen.CONNECT
     }
@@ -427,7 +439,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Returns false when the system should handle back (leave the app). */
     fun back(): Boolean = when (screen) {
         Screen.CONNECT, Screen.HOME -> false
-        Screen.GARAGE -> {
+        Screen.GARAGE, Screen.SETTINGS -> {
             closeGarage()
             true
         }
@@ -698,8 +710,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (car?.id == id) {
             updateCar { it.copy(service = change(it.service)) }
         } else {
-            val c = garage.get(id) ?: return
-            runCatching { garage.save(c.copy(service = change(c.service))) }
+            val c = realGarage.get(id) ?: return
+            runCatching { realGarage.save(c.copy(service = change(c.service))) }
             refreshGarage()
         }
     }
@@ -733,7 +745,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (car?.id == id) {
             updateCar { it.copy(history = (it.history + record).takeLast(Garage.MAX_HISTORY)) }
         } else {
-            garage.get(id)?.let { c -> runCatching { garage.save(c.copy(history = (c.history + record).takeLast(Garage.MAX_HISTORY))) } }
+            realGarage.get(id)?.let { c -> runCatching { realGarage.save(c.copy(history = (c.history + record).takeLast(Garage.MAX_HISTORY))) } }
             refreshGarage()
         }
         message = "Обслужването е запомнено. Нулирайте и напомнянето на таблото — стъпките са на този екран."
@@ -824,6 +836,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun saveUserVehicle(user: UserVehicle) {
         updateCar { it.copy(user = user) }
         recomputeVehicle()
+    }
+
+    /** Title and corrections typed for a car in the garage (empty fields clear them). */
+    fun editGarageCar(id: String, title: String?, user: UserVehicle) {
+        val clean = title?.trim()?.ifBlank { null }
+        if (car?.id == id) {
+            updateCar { it.copy(title = clean, user = user) }
+            recomputeVehicle()
+        } else {
+            // The garage screen lists the real cars, also while a demo car is connected.
+            val c = realGarage.get(id) ?: return
+            runCatching { realGarage.save(c.copy(title = clean, user = user)) }
+        }
+        refreshGarage()
     }
 
     fun deleteCar(id: String) {

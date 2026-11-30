@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.odit.obd.ui.tidy
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -93,7 +94,7 @@ class AppFlowTest {
         waitForText("Търси адаптери")
         shot("01_connect")
 
-        click("Демо режим (без автомобил)")
+        click("Демо режим")
         waitForText("Обикновен автомобил")
         compose.onNodeWithText("Обикновен автомобил".tidy()).performScrollTo().performClick()
         pump()
@@ -134,6 +135,51 @@ class AppFlowTest {
         shot("07_after_clear")
         back()
         waitForText("Лампата на двигателя не свети")
+    }
+
+    @Test
+    fun themesAndWhatsNew() {
+        answerIntro(false)
+        clickInList("Настройки и информация")
+        waitForText("Нощно синьо")
+        waitForText("Версия " + com.odit.obd.ui.Changelog.releases.first().version)
+        shot("30_settings_night")
+        click("Светла")
+        assertTrue(com.odit.obd.ui.Palette.isLight)
+        shot("31_settings_light")
+        click("Черна (AMOLED)")
+        assertEquals(0xFF000000.toInt(), com.odit.obd.ui.Palette.Background.value.shr(32).toInt())
+        click("Всички версии")
+        waitForText("Нов дизайн")
+        back()
+        waitForText("Търси адаптери")
+        shot("32_connect_black")
+    }
+
+    @Test
+    fun garageCarGetsATitle() {
+        answerIntro(false)
+        val dir = File(compose.activity.filesDir, "garage")
+        com.odit.obd.garage.Garage(dir).save(com.odit.obd.garage.CarRecord("vin-WVWZZZ1JZ2W123456", "WVWZZZ1JZ2W123456", null, "AA:BB"))
+        // The app's own start-up read of the garage may finish after this one: read until the car is there.
+        repeat(50) {
+            if (compose.activity.vm.garageCars.isEmpty()) {
+                compose.runOnUiThread { compose.activity.vm.refreshGarage() }
+                pump(100)
+            }
+        }
+        clickInList("Гараж (1)")
+        waitForText("Volkswagen")
+        compose.onNodeWithText("WVWZZZ1JZ2W123456").performClick()
+        pump()
+        click("Редактирай")
+        waitForText("Заглавие (по желание)")
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("Колата на татко")
+        pump()
+        click("Запази")
+        waitForText("Колата на татко")
+        shot("33_garage_title")
+        assertEquals("Колата на татко", com.odit.obd.garage.Garage(dir).all().single().title)
     }
 
     @Test
@@ -182,7 +228,7 @@ class AppFlowTest {
     /** Starts a demo car from the scenario dialog. */
     private fun startDemo(title: String, online: Boolean = true) {
         answerIntro(online)
-        click("Демо режим (без автомобил)")
+        click("Демо режим")
         waitForText(title)
         if (!online) {
             compose.onNodeWithText("Симулирай интернет (онлайн помощ)".tidy()).performClick()
@@ -296,7 +342,7 @@ class AppFlowTest {
     @Test
     fun oldCarVinFieldAndDirectKLine() {
         answerIntro(false)
-        click("Демо режим (без автомобил)")
+        click("Демо режим")
         waitForText("Стара кола без OBD2")
         compose.onNodeWithText("Симулирай интернет (онлайн помощ)".tidy()).performClick()
         pump()
@@ -335,7 +381,7 @@ class AppFlowTest {
     @Test
     fun oldVwShowsWhichModulesCannotBeRead() {
         answerIntro(false)
-        click("Демо режим (без автомобил)")
+        click("Демо режим")
         waitForText("Стар VW (K-line)")
         compose.onNodeWithText("Симулирай интернет (онлайн помощ)".tidy()).performClick()
         pump()

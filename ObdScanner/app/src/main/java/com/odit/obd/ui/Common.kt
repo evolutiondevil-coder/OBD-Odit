@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -406,11 +407,11 @@ fun PrimaryButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = source,
-        modifier = modifier.height(52.dp).scale(pressScale(source)),
+        modifier = modifier.heightIn(min = 52.dp).scale(pressScale(source)),
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = color,
-            contentColor = if (color == Palette.Bad) Color.White else Color(0xFF04210F),
+            contentColor = if (color == Palette.Bad) Color.White else Palette.OnPrimary,
             disabledContainerColor = Palette.SurfaceHigh,
             disabledContentColor = Palette.Muted,
         ),
@@ -434,7 +435,7 @@ fun SecondaryButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = source,
-        modifier = modifier.height(50.dp).scale(pressScale(source)),
+        modifier = modifier.heightIn(min = 50.dp).scale(pressScale(source)),
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, if (enabled) Palette.Outline else Palette.Outline.copy(alpha = 0.4f)),
         colors = ButtonDefaults.outlinedButtonColors(
@@ -553,7 +554,7 @@ fun errorsText(n: Int): String = if (n == 1) "1 грешка" else "$n греш�
 fun kindColor(kind: DtcKind): Color = when (kind) {
     DtcKind.ACTIVE, DtcKind.STORED -> Palette.Bad
     DtcKind.PENDING -> Palette.Warn
-    DtcKind.PERMANENT -> Color(0xFFC79BFF)
+    DtcKind.PERMANENT -> Palette.Purple
     DtcKind.HISTORY -> Palette.Muted
 }
 

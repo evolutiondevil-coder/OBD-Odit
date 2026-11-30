@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
@@ -65,6 +66,9 @@ fun HomeScreen(vm: MainViewModel, snackbar: SnackbarHostState, onExportLog: () -
         actions = {
             IconButton(onClick = { vm.refreshOverview() }, enabled = vm.vehicleReady) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Обнови")
+            }
+            IconButton(onClick = { vm.open(Screen.SETTINGS) }) {
+                Icon(Icons.Filled.Settings, contentDescription = "Настройки")
             }
             IconButton(onClick = { confirmExit = true }) {
                 Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Прекъсни връзката")
@@ -125,7 +129,8 @@ fun HomeScreen(vm: MainViewModel, snackbar: SnackbarHostState, onExportLog: () -
         EditVehicleDialog(
             v = vm.vehicle,
             user = vm.car?.user ?: com.odit.obd.vehicle.UserVehicle(),
-            onSave = { vm.saveUserVehicle(it) },
+            title = vm.car?.title,
+            onSave = { t, u -> vm.car?.id?.let { id -> vm.editGarageCar(id, t, u) } },
             onDismiss = { editCar = false },
         )
     }
@@ -223,8 +228,9 @@ private fun VehicleCard(vm: MainViewModel, onEditVin: () -> Unit, onEditCar: () 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             GlowIcon(Icons.Filled.DirectionsCar, Palette.Accent, size = 52.dp)
             Column(Modifier.weight(1f)) {
-                val title = vehicleTitle(vm.vehicle) ?: if (vm.vehicleReady) "Автомобил" else "Адаптерът е свързан"
+                val title = carTitle(vm.car, vm.vehicle) ?: if (vm.vehicleReady) "Автомобил" else "Адаптерът е свързан"
                 Text(title.tidy(), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (vm.car?.title != null) vehicleTitle(vm.vehicle)?.let { Hint(it) }
                 Hint(if (vm.demo) "Демо режим" else if (vm.vehicleReady) "Свързан" else "Колата още не отговаря")
             }
             if (vm.car != null) {

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warehouse
 import androidx.compose.material3.AlertDialog
@@ -174,12 +175,20 @@ fun ConnectScreen(vm: MainViewModel, snackbar: SnackbarHostState, withBluetooth:
                         )
                     }
                     SecondaryButton(
-                        "Демо режим (без автомобил)",
+                        "Демо режим",
                         onClick = { pickDemo = true },
                         icon = Icons.Filled.Science,
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+            item {
+                SecondaryButton(
+                    "Настройки и информация",
+                    onClick = { vm.open(Screen.SETTINGS) },
+                    icon = Icons.Filled.Settings,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -225,7 +234,7 @@ private fun Radar(modifier: Modifier) {
             }
         }
         Box(Modifier.size(22.dp).clip(CircleShape).background(Palette.Primary), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Bluetooth, contentDescription = null, tint = Color(0xFF04210F), modifier = Modifier.size(14.dp))
+            Icon(Icons.Filled.Bluetooth, contentDescription = null, tint = Palette.OnPrimary, modifier = Modifier.size(14.dp))
         }
     }
 }
@@ -320,7 +329,7 @@ private fun DemoDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                     Checkbox(
                         checked = vm.demoOnline,
                         onCheckedChange = { vm.demoOnline = it },
-                        colors = CheckboxDefaults.colors(checkedColor = Palette.Primary, checkmarkColor = Color(0xFF04210F)),
+                        colors = CheckboxDefaults.colors(checkedColor = Palette.Primary, checkmarkColor = Palette.OnPrimary),
                     )
                     Text("Симулирай интернет (онлайн помощ)", style = MaterialTheme.typography.bodyMedium)
                 }

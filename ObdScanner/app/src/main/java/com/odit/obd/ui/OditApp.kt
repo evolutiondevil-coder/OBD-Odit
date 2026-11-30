@@ -77,6 +77,7 @@ fun OditApp(
                 Screen.TERMINAL -> TerminalScreen(vm, snackbar, onExportLog)
                 Screen.GARAGE -> GarageScreen(vm, snackbar)
                 Screen.SERVICE -> ServiceScreen(vm, snackbar, onOpenUrl)
+                Screen.SETTINGS -> SettingsScreen(vm, snackbar)
             }
         }
     }
