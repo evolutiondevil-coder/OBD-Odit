@@ -8,6 +8,9 @@ on:
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,6 +30,21 @@ jobs:
         with:
           name: OditOBD-apk
           path: ObdScanner/app/build/outputs/apk/release/app-release.apk
+      # Each new version is published as a GitHub release with its APK: the app looks there for updates
+      # ("Настройки" → "Обновяване"). A version that already has a release is left alone.
+      - name: Publish the release of a new version
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          if gh release view "v$VER" >/dev/null 2>&1; then
+            echo "Release v$VER already exists"
+            exit 0
+          fi
+          cp app/build/outputs/apk/release/app-release.apk "OditOBD-$VER.apk"
+          awk -v v="$VER" 'index($0, "### Ново във версия " v) == 1 {f=1; next} /^##/ {f=0} f' README.md > notes.md
+          gh release create "v$VER" "OditOBD-$VER.apk" --title "Odit OBD $VER" --notes-file notes.md --target "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

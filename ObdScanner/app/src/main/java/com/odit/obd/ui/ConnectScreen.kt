@@ -88,6 +88,17 @@ fun ConnectScreen(vm: MainViewModel, snackbar: SnackbarHostState, withBluetooth:
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item { Hero(spinning = connecting || vm.scanning) }
+            (vm.update as? MainViewModel.UpdateState.Available)?.let { u ->
+                item {
+                    StatusCard(
+                        Tone.OK, "Нова версия ${u.release.version}",
+                        "Може да се изтегли и инсталира от приложението.",
+                        icon = Icons.Filled.Settings,
+                    ) {
+                        PrimaryButton("Към обновяването", onClick = { vm.open(Screen.SETTINGS) }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
             item { StatusCard(vm) }
 
             val last = vm.lastDevice

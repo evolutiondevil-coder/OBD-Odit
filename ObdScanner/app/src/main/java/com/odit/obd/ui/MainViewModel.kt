@@ -35,6 +35,8 @@ import com.odit.obd.vin.VinParser
 import com.odit.obd.vin.VinReader
 import com.odit.obd.vin.VinReport
 import com.odit.obd.BuildConfig
+import com.odit.obd.net.AppRelease
+import com.odit.obd.net.AppUpdater
 import com.odit.obd.uds.DiagType
 import com.odit.obd.uds.FoundModule
 import com.odit.obd.uds.KLineDirect
@@ -252,6 +254,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             reloadPacks()
             refreshGarage()
             maybeUpdatePacks()
+            maybeCheckUpdateOnStart()
         }
     }
 
@@ -429,6 +432,119 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun chooseTheme(mode: ThemeMode) {
         themeMode = mode
         prefs.edit().putString("theme", mode.name).apply()
+    }
+
+    // --------------------------------------------------------------- app updates
+
+    sealed interface UpdateState {
+        data object Idle : UpdateState
+        data object Checking : UpdateState
+        data object UpToDate : UpdateState
+        data class Available(val release: AppRelease) : UpdateState
+        data class Downloading(val release: AppRelease, val progress: Float) : UpdateState
+        data class Ready(val release: AppRelease, val apk: File) : UpdateState
+        data class Failed(val text: String, val release: AppRelease? = null) : UpdateState
+    }
+
+    var update by mutableStateOf<UpdateState>(UpdateState.Idle)
+        private set
+
+    /** Look for a new version on GitHub when the app starts (at most every 12 hours). */
+    var autoUpdateCheck by mutableStateOf(prefs.getBoolean("autoUpdate", true))
+        private set
+    var updateCheckedAt by mutableStateOf(prefs.getLong("updateCheckedAt", 0L))
+        private set
+
+    fun chooseAutoUpdateCheck(on: Boolean) {
+        autoUpdateCheck = on
+        prefs.edit().putBoolean("autoUpdate", on).apply()
+    }
+
+    private fun maybeCheckUpdateOnStart() {
+        if (!autoUpdateCheck) return
+        if (android.os.Build.FINGERPRINT == "robolectric") return // screen tests: no real network
+        if (System.currentTimeMillis() - updateCheckedAt < 12 * 3600_000L) return
+        checkForUpdate(manual = false)
+    }
+
+    fun checkForUpdate(manual: Boolean = true) {
+        if (update is UpdateState.Checking || update is UpdateState.Downloading) return
+        val app = getApplication<Application>()
+        if (!Network.isOnline(app)) {
+            if (manual) update = UpdateState.Failed("Няма интернет.")
+            return
+        }
+        update = UpdateState.Checking
+        onlineScope.launch {
+            val result = AppUpdater.latest(http)
+            withContext(Dispatchers.Main) {
+                result.onSuccess { r ->
+                    updateCheckedAt = System.currentTimeMillis()
+                    prefs.edit().putLong("updateCheckedAt", updateCheckedAt).apply()
+                    update = if (r != null && AppUpdater.isNewer(r.version, BuildConfig.VERSION_NAME)) {
+                        UpdateState.Available(r)
+                    } else {
+                        UpdateState.UpToDate
+                    }
+                    if (!manual && update is UpdateState.Available) message = "Има нова версия на Odit OBD: ${r?.version}. Вижте „Настройки“."
+                    if (!manual && update is UpdateState.UpToDate) update = UpdateState.Idle
+                }.onFailure { e ->
+                    update = if (manual) UpdateState.Failed(e.message ?: "Неуспешна проверка.") else UpdateState.Idle
+                }
+            }
+        }
+    }
+
+    fun downloadUpdate() {
+        val r = when (val u = update) {
+            is UpdateState.Available -> u.release
+            is UpdateState.Failed -> u.release ?: return
+            else -> return
+        }
+        val app = getApplication<Application>()
+        val dest = File(File(app.cacheDir, "updates"), "OditOBD-${r.version}.apk")
+        update = UpdateState.Downloading(r, 0f)
+        onlineScope.launch {
+            var last = 0L
+            val ok = AppUpdater.download(r.apkUrl, dest) { p ->
+                val now = System.currentTimeMillis()
+                if (now - last > 150) {
+                    last = now
+                    viewModelScope.launch { if (update is UpdateState.Downloading) update = UpdateState.Downloading(r, p) }
+                }
+            }
+            val problem = if (ok) checkApk(dest, r) else "Изтеглянето не успя. Опитайте пак."
+            withContext(Dispatchers.Main) {
+                update = if (problem == null) UpdateState.Ready(r, dest) else UpdateState.Failed(problem, r)
+                if (problem != null) dest.delete()
+            }
+        }
+    }
+
+    /**
+     * Before offering to install: the file must be this app, a newer version, and signed with the same
+     * key as the installed one (Android would refuse anything else anyway, with a less clear message).
+     */
+    @Suppress("DEPRECATION")
+    private fun checkApk(apk: File, r: AppRelease): String? {
+        val pm = getApplication<Application>().packageManager
+        val name = getApplication<Application>().packageName
+        val flags = if (android.os.Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        else android.content.pm.PackageManager.GET_SIGNATURES
+        val info = runCatching { pm.getPackageArchiveInfo(apk.path, flags) }.getOrNull() ?: return "Изтегленият файл не е приложение."
+        if (info.packageName != name) return "Изтегленият файл е друго приложение."
+        val code = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+        if (code <= BuildConfig.VERSION_CODE) return "Изтеглената версия (${r.version}) не е по-нова от инсталираната."
+        val installed = runCatching { pm.getPackageInfo(name, flags) }.getOrNull() ?: return null
+        fun sigs(p: android.content.pm.PackageInfo): Set<String>? = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            p.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet()
+        } else {
+            p.signatures?.map { it.toCharsString() }?.toSet()
+        }
+        val a = sigs(info)
+        val b = sigs(installed)
+        if (a != null && b != null && a != b) return "Изтеглената версия е подписана с друг ключ и не може да замени инсталираната."
+        return null
     }
 
     /** The garage and the settings are reachable both before and after connecting. */

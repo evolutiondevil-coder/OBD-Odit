@@ -159,7 +159,9 @@ class AppFlowTest {
     @Test
     fun garageCarGetsATitle() {
         answerIntro(false)
-        val dir = File(compose.activity.filesDir, "garage")
+        // The view model's application, not the activity's: under Robolectric the view model factory can
+        // keep the Application of an earlier test, with its own files folder.
+        val dir = File(compose.activity.vm.getApplication<android.app.Application>().filesDir, "garage")
         com.odit.obd.garage.Garage(dir).save(com.odit.obd.garage.CarRecord("vin-WVWZZZ1JZ2W123456", "WVWZZZ1JZ2W123456", null, "AA:BB"))
         // The app's own start-up read of the garage may finish after this one: read until the car is there.
         repeat(50) {

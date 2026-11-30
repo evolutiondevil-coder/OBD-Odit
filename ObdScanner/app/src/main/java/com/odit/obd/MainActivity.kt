@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
                     onSearch = ::searchWeb,
                     onExportLog = ::exportLog,
                     onOpenUrl = ::openUrl,
+                    onInstallApk = ::installApk,
                 )
             }
         }
@@ -118,6 +119,30 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent.createChooser(send, "Изпрати лога"))
         } catch (e: Exception) {
             vm.message = "Неуспешен експорт: ${e.message}"
+        }
+    }
+
+    /** Hands the downloaded update to Android's installer (it asks the user and keeps the app's data). */
+    private fun installApk(apk: java.io.File) {
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            vm.message = "Разрешете на Odit OBD да инсталира приложения и натиснете „Инсталирай“ отново."
+            try {
+                startActivity(
+                    Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")),
+                )
+            } catch (_: ActivityNotFoundException) {
+            }
+            return
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", apk)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            vm.message = "Телефонът няма инсталатор на приложения."
         }
     }
 

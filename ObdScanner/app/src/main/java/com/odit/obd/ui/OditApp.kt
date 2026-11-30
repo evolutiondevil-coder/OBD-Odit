@@ -31,6 +31,7 @@ fun OditApp(
     onSearch: (String) -> Unit,
     onExportLog: () -> Unit,
     onOpenUrl: (String) -> Unit = {},
+    onInstallApk: (java.io.File) -> Unit = {},
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(vm.message) {
@@ -77,7 +78,7 @@ fun OditApp(
                 Screen.TERMINAL -> TerminalScreen(vm, snackbar, onExportLog)
                 Screen.GARAGE -> GarageScreen(vm, snackbar)
                 Screen.SERVICE -> ServiceScreen(vm, snackbar, onOpenUrl)
-                Screen.SETTINGS -> SettingsScreen(vm, snackbar)
+                Screen.SETTINGS -> SettingsScreen(vm, snackbar, onOpenUrl, onInstallApk)
             }
         }
     }

@@ -20,6 +20,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,10 +48,11 @@ object Changelog {
 
     val releases = listOf(
         Release(
-            "2.4", "Теми и настройки",
+            "2.4", "Теми, настройки, обновяване",
             listOf(
                 "Нов екран „Настройки“: четири теми (като телефона, нощно синьо, черна за OLED екран, светла), онлайн помощ, „Какво ново“ и „За приложението“.",
                 "Гаражът: всяка кола може да има свое заглавие („Колата на татко“), а марката, моделът, годината и двигателят се поправят направо в гаража.",
+                "Обновяване от самото приложение: проверка в GitHub за нова версия, изтегляне и инсталиране. Данните се запазват.",
                 "Бутоните вече не режат текста си на малки екрани („Демо режим“).",
             ),
         ),
@@ -95,7 +100,7 @@ object Changelog {
 }
 
 @Composable
-fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
+fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onOpenUrl: (String) -> Unit = {}, onInstallApk: (java.io.File) -> Unit = {}) {
     val context = LocalContext.current
     val version = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
@@ -111,6 +116,10 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
                 .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // ---- updates
+            SectionTitle("Обновяване")
+            UpdateCard(vm, version, onOpenUrl, onInstallApk)
+
             // ---- themes
             SectionTitle("Тема")
             AppearIn(0) {
@@ -160,7 +169,7 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
                     )
                     KeyValue("Данни", "остават само на телефона")
                     KeyValue("Реклами", "няма, без регистрация и проследяване")
-                    KeyValue("Интернет", "само при включена „Онлайн помощ“")
+                    KeyValue("Интернет", "„Онлайн помощ“ и проверката за нова версия, само ако са включени")
                     KeyValue("Кодове на VW", "проект jseobd, лиценз MIT")
                     KeyValue("Данни по VIN", "NHTSA vPIC (по желание)")
                     Hint(
@@ -243,3 +252,91 @@ private fun ReleaseBlock(r: Changelog.Release, latest: Boolean) {
         }
     }
 }
+
+/** Current version, the check on GitHub, download with progress and the install button. */
+@Composable
+private fun UpdateCard(vm: MainViewModel, version: String, onOpenUrl: (String) -> Unit, onInstallApk: (java.io.File) -> Unit) {
+    val u = vm.update
+    InfoCard(
+        color = if (u is MainViewModel.UpdateState.Available || u is MainViewModel.UpdateState.Ready) Palette.Primary.copy(alpha = 0.10f) else Palette.Surface,
+        border = if (u is MainViewModel.UpdateState.Available || u is MainViewModel.UpdateState.Ready) Palette.Primary.copy(alpha = 0.4f) else Palette.Outline.copy(alpha = 0.7f),
+    ) {
+        CardTitle(Icons.Filled.SystemUpdate, "Версия $version", Palette.Primary)
+        when (u) {
+            MainViewModel.UpdateState.Idle -> Hint(lastCheckText(vm.updateCheckedAt))
+            MainViewModel.UpdateState.Checking -> Hint("Проверка в GitHub" + runningDots())
+            MainViewModel.UpdateState.UpToDate -> Text("Имате последната версия.".tidy(), color = Palette.Ok, style = MaterialTheme.typography.bodyMedium)
+            is MainViewModel.UpdateState.Available -> ReleaseInfo(u.release)
+            is MainViewModel.UpdateState.Downloading -> {
+                Text("Изтегляне на версия ${u.release.version}…".tidy(), style = MaterialTheme.typography.bodyMedium)
+                FlowBar(u.progress.takeIf { it >= 0f }, Modifier.fillMaxWidth())
+            }
+            is MainViewModel.UpdateState.Ready -> {
+                Text("Версия ${u.release.version} е изтеглена и проверена.".tidy(), color = Palette.Ok, style = MaterialTheme.typography.bodyMedium)
+                Hint("Android ще попита дали да обнови приложението. Колите в гаража и настройките се запазват.")
+            }
+            is MainViewModel.UpdateState.Failed -> {
+                Text(u.text.tidy(), color = Palette.Bad, style = MaterialTheme.typography.bodyMedium)
+                u.release?.let { ReleaseInfo(it) }
+            }
+        }
+        when (u) {
+            is MainViewModel.UpdateState.Available -> PrimaryButton(
+                "Изтегли и инсталирай" + (u.release.sizeBytes.takeIf { it > 0 }?.let { " (" + mb(it) + ")" } ?: ""),
+                onClick = { vm.downloadUpdate() },
+                icon = Icons.Filled.Download,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            is MainViewModel.UpdateState.Ready -> PrimaryButton(
+                "Инсталирай",
+                onClick = { onInstallApk(u.apk) },
+                icon = Icons.Filled.SystemUpdate,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            is MainViewModel.UpdateState.Failed -> if (u.release != null) {
+                PrimaryButton("Опитай пак", onClick = { vm.downloadUpdate() }, icon = Icons.Filled.Download, modifier = Modifier.fillMaxWidth())
+            } else {
+                SecondaryButton("Провери за нова версия", onClick = { vm.checkForUpdate() }, icon = Icons.Filled.Refresh, modifier = Modifier.fillMaxWidth())
+            }
+            MainViewModel.UpdateState.Checking, is MainViewModel.UpdateState.Downloading -> Unit
+            else -> SecondaryButton("Провери за нова версия", onClick = { vm.checkForUpdate() }, icon = Icons.Filled.Refresh, modifier = Modifier.fillMaxWidth())
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Проверявай при пускане", style = MaterialTheme.typography.titleSmall)
+                Hint("Най-много два пъти на ден. Пита GitHub само за номера на последната версия — нищо за колата или телефона.")
+            }
+            androidx.compose.material3.Switch(
+                checked = vm.autoUpdateCheck,
+                onCheckedChange = { vm.chooseAutoUpdateCheck(it) },
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedTrackColor = Palette.Primary,
+                    checkedThumbColor = androidx.compose.ui.graphics.Color.White,
+                    uncheckedTrackColor = Palette.SurfaceHigh,
+                    uncheckedBorderColor = Palette.Outline,
+                ),
+            )
+        }
+        LinkButton("Всички версии в GitHub", onClick = { onOpenUrl(com.odit.obd.net.AppUpdater.RELEASES_PAGE) }, icon = Icons.AutoMirrored.Filled.OpenInNew, color = Palette.Info)
+    }
+}
+
+@Composable
+private fun ReleaseInfo(r: com.odit.obd.net.AppRelease) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PulseDot(Palette.Primary, 8.dp)
+        Text("Нова версия ${r.version}".tidy(), style = MaterialTheme.typography.titleMedium, color = Palette.Primary)
+    }
+    r.notes?.let { notes ->
+        // The release text is the README section of that version: show its lines without Markdown marks.
+        val lines = notes.lines().map { it.trim() }.filter { it.isNotEmpty() }.take(12)
+            .map { it.removePrefix("- ").replace("**", "").replace("`", "") }
+        for (l in lines) Text(("• " + l).tidy(), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+private fun mb(bytes: Long): String = String.format(java.util.Locale("bg"), "%.1f", bytes / 1_048_576.0) + "\u00A0MB"
+
+private fun lastCheckText(at: Long): String =
+    if (at == 0L) "Не е проверявано за нова версия."
+    else "Последна проверка: " + java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.US).format(java.util.Date(at))
