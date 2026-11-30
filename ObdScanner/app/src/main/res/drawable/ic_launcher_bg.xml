@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo's own navy, lighter towards the top right, behind the whole icon shape (no visible edge). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient
+        android:angle="45"
+        android:startColor="#FF142848"
+        android:endColor="#FF2A4665"
+        android:type="linear" />
+</shape>
