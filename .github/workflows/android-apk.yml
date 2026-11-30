@@ -43,7 +43,7 @@ jobs:
             exit 0
           fi
           cp app/build/outputs/apk/release/app-release.apk "CheckOBD-$VER.apk"
-          awk -v v="$VER" 'index($0, "### Ново във версия " v) == 1 {f=1; next} /^##/ {f=0} f' README.md > notes.md
+          awk -v h="### Ново във версия $VER" '$0 == h || index($0, h " ") == 1 {f=1; next} /^##/ {f=0} f' README.md > notes.md
           gh release create "v$VER" "CheckOBD-$VER.apk" --title "Check OBD $VER" --notes-file notes.md --target "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         if: always()
