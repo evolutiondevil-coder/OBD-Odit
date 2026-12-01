@@ -167,6 +167,14 @@ class ObdSession(
                 progress("Опит: ${p.title}…")
                 if (tryProtocol(p, if (p.isCan) 6_000L else 15_000L)) return finishDetection(p)
             }
+            // An old car's engine computer may not answer the first wake-up right after the ignition is
+            // switched on (real Golf IV logs: ISO 9141 failed at first, then answered ~15 s later, when
+            // asked again by hand). The protocols of cars seen with this adapter get one more try.
+            for (p in remembered.filter { !it.isCan }) {
+                progress("Още един опит: ${p.title}…")
+                pause(1_500)
+                if (tryProtocol(p, 12_000)) return finishDetection(p)
+            }
             throw VehicleNotRespondingException(
                 "Автомобилът не отговаря. Завъртете ключа на позиция ON (или запалете двигателя) и опитайте отново.",
             )

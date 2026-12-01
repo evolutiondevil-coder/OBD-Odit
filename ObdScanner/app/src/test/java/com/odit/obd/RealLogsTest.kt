@@ -196,4 +196,22 @@ class RealLogsTest {
             assertTrue(again != null && again.readError == null && again.dtcs.isEmpty())
         }
     }
+
+    /**
+     * Version 2.5.2 on the Clio IV: module 74D answered "clear" with 7F 14 23 (not a standard answer),
+     * then "busy", then read back with every code only "not tested since clearing": it had cleared.
+     */
+    @Test
+    fun clio4ClearRefusedButDoneIsCheckedByReadingAgain() = runBlocking {
+        val s = replay("renault-clio4-clear-refused-but-done.txt")
+        s.connectVehicle(ObdProtocol.CAN_11_500) {}
+        fun uds(vararg codes: Int) = ModuleScanner.parseUds(intArrayOf(0x59, 0x02, 0xFF) + codes)
+        val m = FoundModule(
+            0x74D, 0x76D, false, "76D", null, null, DiagType.UDS,
+            uds(0x92, 0x11, 0x11, 0xA8, 0x92, 0x11, 0x13, 0x28, 0x92, 0x66, 0x81, 0x20, 0x92, 0x67, 0x67, 0x29), null,
+        )
+        val (r, again) = ModuleScanner(s).clear(listOf(m), Brand.OTHER).single()
+        assertTrue(r.message, r.ok)
+        assertTrue(again != null && again.readError == null && again.dtcs.isEmpty())
+    }
 }

@@ -156,9 +156,10 @@ class ModuleScanner(private val s: ObdSession) {
                     delay(1_200)
                     again = probe(m.tx, m.rx, m.catalogName, brand) ?: again
                 }
-                // Real Clio IV log: the cluster and another module cleared without a reply in time; the
-                // codes read again afterwards were gone. The fresh read is what counts.
-                if (!result.ok && result.message == NO_ANSWER && again != null && again.readError == null) {
+                // The fresh read is what counts. Real Clio IV logs: the cluster cleared without a reply in
+                // time, and module 74D answered "clear" with 7F 14 23 — yet both read back with every code
+                // only "not tested since clearing". A module that had codes and now has none of them is cleared.
+                if (!result.ok && again != null && again.readError == null && m.dtcs.isNotEmpty()) {
                     val before = m.dtcs.map { it.displayCode }.toSet()
                     if (again.dtcs.none { it.displayCode in before }) result = ClearResult(true, "Изтрито (потвърдено с повторно четене)")
                 }
@@ -458,6 +459,7 @@ class ModuleScanner(private val s: ObdSession) {
             0x13 -> "грешна дължина на заявката"
             0x21 -> "модулът е зает"
             0x22 -> "условията не са изпълнени"
+            0x23 -> "модулът не потвърди (код 0x23)"
             0x31 -> "заявката е извън обхвата"
             0x33 -> "необходим е защитен достъп"
             0x7E, 0x7F -> "не се поддържа в текущата сесия"
