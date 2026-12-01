@@ -169,6 +169,8 @@ class AppFlowTest {
         assertEquals(0xFF000000.toInt(), com.odit.obd.ui.Palette.Background.value.shr(32).toInt())
         click("Всички версии")
         waitForText("Нов дизайн")
+        compose.onNodeWithText("Ако нещо не се разпознае").performScrollTo()
+        shot("34_settings_about")
         back()
         waitForText("Търси адаптери")
         shot("32_connect_black")

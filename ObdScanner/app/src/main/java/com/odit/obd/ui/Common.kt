@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -342,26 +343,55 @@ fun PulseDot(color: Color, size: Dp = 10.dp) {
 }
 
 /**
- * Label and value. Short values sit beside the label; long ones go under it, over the full width,
- * so that they are not squeezed into a narrow column of one or two words per line.
+ * Label and value on one line: the label on the left, the value on the right (and wrapping to the
+ * left under itself when long), the same in every card. Only a really long value — a list of modules,
+ * a calibration number — goes under its label over the full width.
  */
 @Composable
 fun KeyValue(key: String, value: String) {
     if (key.isEmpty()) {
-        Text(value.tidy(), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+        Text(value.tidy(), color = Palette.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.End)
         return
     }
-    if (value.length > 26) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(key.tidy(), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
-            Text(value.tidy(), style = MaterialTheme.typography.bodyMedium)
+    if (value.length > 70) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(key.tidy(), color = Palette.Muted, style = MaterialTheme.typography.bodyMedium)
+            Text(value.tidy(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
         }
-    } else {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Text(key.tidy(), color = Palette.Muted, modifier = Modifier.width(118.dp), style = MaterialTheme.typography.bodyMedium)
-            Text(value.tidy(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        return
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(key.tidy(), color = Palette.Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.widthIn(max = 150.dp))
+        Text(
+            value.tidy(),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** A line of an information card: an icon in a soft circle, a title and a short text under it. */
+@Composable
+fun InfoLine(icon: ImageVector, color: Color, title: String, text: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
+        GlowIcon(icon, color, size = 38.dp)
+        Column(Modifier.weight(1f).padding(top = 1.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title.tidy(), style = MaterialTheme.typography.titleSmall)
+            Text(text.tidy(), style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
         }
     }
+}
+
+/** A thin line between groups inside a card. */
+@Composable
+fun CardDivider() {
+    Box(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(1.dp).background(Palette.Outline.copy(alpha = 0.6f)))
 }
 
 /** Small heading over a group: uppercase label with a green bar. */

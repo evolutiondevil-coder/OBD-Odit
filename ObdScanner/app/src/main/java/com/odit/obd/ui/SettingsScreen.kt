@@ -1,6 +1,8 @@
 package com.odit.obd.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,8 +20,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -47,6 +53,13 @@ object Changelog {
     class Release(val version: String, val title: String, val items: List<String>)
 
     val releases = listOf(
+        Release(
+            "2.5.2", "Подредба",
+            listOf(
+                "„За приложението“ е подредено наново: лого, версия и кратко описание, после редове с икони за поверителност, интернет, източници и ограничения.",
+                "Редовете „етикет – стойност“ във всички карти (кола, гараж, обслужване, информация) са еднакви: етикетът вляво, стойността вдясно, вместо ту една до друга, ту една под друга.",
+            ),
+        ),
         Release(
             "2.5.1", "Икона",
             listOf(
@@ -166,34 +179,50 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, onOpenUrl: (S
             SectionTitle("За приложението")
             AppearIn(2) {
                 InfoCard {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        LogoMark(56.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text("Check OBD", style = MaterialTheme.typography.titleLarge)
-                            Hint("Версия $version")
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Image(
+                            painterResource(com.odit.obd.R.drawable.odit_logo),
+                            contentDescription = null,
+                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)),
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Check OBD", style = MaterialTheme.typography.headlineSmall)
+                            Chip("Версия $version", Palette.Primary)
                         }
                     }
                     Text(
-                        (
-                            "Диагностика на автомобили през OBD2 адаптер (направено за MUCAR BT200 в режим ELM327, работи и " +
-                                "с други ELM327 адаптери): грешки на двигателя и на модулите, изтриване, данни на живо, " +
-                                "готовност, замразени данни, разпознаване по VIN, гараж и напомняне за обслужване."
-                            ).tidy(),
+                        "Диагностика на автомобила през OBD2 адаптер — направено за MUCAR BT200 в режим ELM327, работи " +
+                            "и с други ELM327 адаптери.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    KeyValue("Данни", "остават само на телефона")
-                    KeyValue("Реклами", "няма, без регистрация и проследяване")
-                    KeyValue("Интернет", "„Онлайн помощ“ и проверката за нова версия, само ако са включени")
-                    KeyValue("Кодове на VW", "проект jseobd, лиценз MIT")
-                    KeyValue("Данни по VIN", "NHTSA vPIC (по желание)")
-                    Hint(
-                        "Какво не може: сервизни нулирания по OBD, адаптации, кодиране и тестове на компоненти. За тях " +
-                            "трябват защитените протоколи и базите данни на всяка марка.",
+                    Text(
+                        "Грешки на двигателя и модулите, изтриване, данни на живо, готовност, замразени данни, VIN, " +
+                            "гараж и напомняне за обслужване.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Palette.Muted,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Info, contentDescription = null, tint = Palette.Muted, modifier = Modifier.size(16.dp))
-                        Hint("Ако нещо не се разпознае, изпратете лога от „Информация“ → „Експорт на лога“.")
-                    }
+                    CardDivider()
+                    InfoLine(
+                        Icons.Filled.Lock, Palette.Ok, "Поверителност",
+                        "Данните остават само на телефона. Без реклами, без регистрация, без проследяване.",
+                    )
+                    InfoLine(
+                        Icons.Filled.Public, Palette.Info, "Интернет",
+                        "Само ако е включена „Онлайн помощ“ или проверката за нова версия.",
+                    )
+                    InfoLine(
+                        Icons.Filled.Storage, Palette.Accent, "Източници на данни",
+                        "Кодове на VW: проектът jseobd (лиценз\u00A0MIT). Данни по VIN: NHTSA\u00A0vPIC (по желание).",
+                    )
+                    InfoLine(
+                        Icons.Filled.Block, Palette.Muted, "Какво не може",
+                        "Сервизни нулирания по OBD, адаптации, кодиране и тестове на компоненти — за тях трябват " +
+                            "защитените протоколи и базите данни на всяка марка.",
+                    )
+                    InfoLine(
+                        Icons.Filled.BugReport, Palette.Warn, "Ако нещо не се разпознае",
+                        "Изпратете лога: „Информация“ → „Експорт на лога“.",
+                    )
                 }
             }
             Box(Modifier.padding(bottom = 16.dp))
