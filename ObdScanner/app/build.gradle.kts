@@ -12,8 +12,8 @@ android {
         applicationId = "com.odit.obd"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "2.5.5"
+        versionCode = 21
+        versionName = "2.5.6"
     }
 
     // A fixed key kept in the repo so every build (local or CI) can be

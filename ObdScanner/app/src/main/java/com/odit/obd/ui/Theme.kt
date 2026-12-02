@@ -207,6 +207,8 @@ fun OditTheme(mode: ThemeMode = ThemeMode.NIGHT, content: @Composable () -> Unit
                 isAppearanceLightStatusBars = c.light
                 isAppearanceLightNavigationBars = c.light
             }
+            // The app draws its own solid bar behind the navigation buttons: no extra grey veil from the system.
+            if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         }
     }
     MaterialTheme(colorScheme = scheme, typography = OditTypography, shapes = OditShapes) {
