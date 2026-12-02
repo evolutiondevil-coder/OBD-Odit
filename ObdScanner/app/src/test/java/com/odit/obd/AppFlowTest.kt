@@ -55,7 +55,7 @@ class AppFlowTest {
             pump(100)
             waited += 100
         }
-        shot("fail_" + text.take(12).replace(' ', '_'))
+        shot("fail_" + text.take(12).replace(Regex("[^\\p{L}\\p{N}]"), "_"))
         fail("Text not shown: $text")
     }
 
@@ -424,13 +424,16 @@ class AppFlowTest {
         shot("22_old_vw_identified")
 
         click("Директна връзка (стари коли, K-line)")
-        // Engine and cluster (KWP2000), immobiliser and radio (KW1281).
-        waitForText("Намерени модули: 4", timeoutMs = 600_000)
+        // Engine and cluster (KWP2000), airbag, immobiliser and radio (KW1281).
+        waitForText("Намерени модули: 5", timeoutMs = 600_000)
         waitForText("VAG 16684 / P0300")
         shot("23_old_vw_modules")
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("стария протокол на VW (KW1281)".tidy(), substring = true))
         pump()
         waitForText("стария протокол на VW (KW1281)")
         shot("24_old_vw_kw1281")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Защо 3 модула не се четат".tidy()))
+        pump()
+        shot("25_old_vw_why")
     }
 }

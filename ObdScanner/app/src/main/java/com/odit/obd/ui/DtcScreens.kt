@@ -246,6 +246,28 @@ fun ModulesScreen(vm: MainViewModel, snackbar: SnackbarHostState, onShare: (Stri
                     )
                 }
             }
+            val unreadable = m.modules.filter { it.type == com.odit.obd.uds.DiagType.KLINE && it.readError != null && it.dtcs.isEmpty() }
+            if (m.finished && !m.scanning && unreadable.isNotEmpty()) {
+                item(key = "why") {
+                    StatusCard(
+                        Tone.INFO,
+                        if (unreadable.size == 1) "Защо модулът не се чете" else "Защо ${unreadable.size} модула не се четат",
+                        "Модулите са открити — отговарят на събуждането, — но говорят протокол, който адаптерът в режим " +
+                            "ELM327 не поддържа: при старите VW това е KW1281, а някои отказват всичко освен протокола на " +
+                            "производителя. За тях е нужен собственият режим на MUCAR (DollarFix+) или VAG кабел (VCDS). " +
+                            "Това е ограничение на режима на адаптера, не на колата.",
+                    ) {
+                        if (vm.vehicleReady) {
+                            Hint("Грешките на двигателя се четат и изтриват по OBD2:")
+                            SecondaryButton(
+                                "Грешки на двигателя (OBD2)",
+                                onClick = { vm.open(Screen.DTC) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            }
             val withCodes = m.modules.filter { it.dtcs.isNotEmpty() }
             if (withCodes.size > 1 && !m.scanning) {
                 item(key = "clearAll") {

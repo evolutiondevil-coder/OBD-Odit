@@ -158,7 +158,12 @@ fun Page(
             }
         },
         topBar = {
-            Column {
+            // Not see-through: lists scroll under the bar, and their text must not show behind the title.
+            Column(
+                Modifier.background(
+                    Brush.verticalGradient(listOf(Palette.BackgroundTop, Palette.BackgroundTop.copy(alpha = 0.96f))),
+                ),
+            ) {
                 TopAppBar(
                     title = {
                         Text(

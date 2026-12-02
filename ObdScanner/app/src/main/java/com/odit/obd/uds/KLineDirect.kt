@@ -125,7 +125,7 @@ class KLineDirect(private val s: ObdSession) {
                 val target = m.kLine ?: targetOf[m.tx] ?: KLineTarget(m.tx, m.catalogName)
                 val opened = open(target)
                 val result = when (opened.woke) {
-                    Woke.KW1281 -> ClearResult(false, KW1281_TEXT)
+                    Woke.KW1281 -> ClearResult(false, kw1281Text(target))
                     Woke.UNKNOWN -> ClearResult(false, unknownText(opened.keyWords))
                     Woke.NO -> ClearResult(false, "Няма отговор от модула")
                     Woke.OPEN -> {
@@ -195,6 +195,9 @@ class KLineDirect(private val s: ObdSession) {
         return (busy == ANY || busy == address) && s.elapsed(busyMs) < ObdSession.P3_WAIT_MS
     }
 
+    /** K-line speed for the next wake-ups: "10" = 10400 baud (standard), "96" = 9600 baud. */
+    private var isoBaud = "10"
+
     /** Address the adapter's wake-up goes to in this mode. */
     private fun initAddress(t: KLineTarget, mode: Mode) = if (mode == Mode.ISO8) 0x33 else t.address
 
@@ -211,7 +214,7 @@ class KLineDirect(private val s: ObdSession) {
         cmd("ATSH81${a}F1")
         cmd("ATSW96")
         cmd("ATWM81${a}F13E")
-        cmd("ATIB10")
+        cmd("ATIB$isoBaud")
         cmd("ATSTFF")
         cmd("ATAT0")
         cmd("ATAL") // identification and code lists are longer than the 7 bytes of OBD messages
@@ -340,6 +343,20 @@ class KLineDirect(private val s: ObdSession) {
                 val answered = ms in ANSWERED_MIN_MS..ANSWERED_MAX_MS
                 if (kw == KW1281_BYTES && fresh) return Opened(Woke.KW1281, keyWords = kw)
                 if (mode == Mode.SLOW && ((fresh && kw != null) || answered)) {
+                    // Real Golf IV logs: the airbag (15) answers with key bytes 55 55 — the sync byte read
+                    // again, as when a unit talks at 9600 baud while the adapter listens at 10400. Ask once
+                    // more at 9600 (only reading; nothing in the car is changed).
+                    if (kw == SYNC_BYTES && fresh && isoBaud == "10" && t.codes == KCodes.VAG) {
+                        s.note("K-line 0x%02X: ключови байтове 55 55 — още един опит на 9600 бода".format(t.address))
+                        isoBaud = "96"
+                        val again = try {
+                            open(t)
+                        } finally {
+                            isoBaud = "10"
+                        }
+                        // Only a clearer answer counts; otherwise keep the first one (with its key bytes).
+                        if (again.woke == Woke.OPEN || again.woke == Woke.KW1281) return again
+                    }
                     return Opened(Woke.UNKNOWN, keyWords = kw.takeIf { fresh })
                 }
                 if (mode == Mode.ISO8) iso8Dead = true
@@ -382,7 +399,7 @@ class KLineDirect(private val s: ObdSession) {
         val opened = open(t)
         when (opened.woke) {
             Woke.NO -> return null
-            Woke.KW1281 -> return module(t, null, emptyList(), KW1281_TEXT, null, null)
+            Woke.KW1281 -> return module(t, null, emptyList(), kw1281Text(t), null, null)
             Woke.UNKNOWN -> return module(t, null, emptyList(), unknownText(opened.keyWords), null, null)
             Woke.OPEN -> Unit
         }
@@ -440,10 +457,16 @@ class KLineDirect(private val s: ObdSession) {
         private const val ANSWERED_MAX_MS = 2_900L
 
         private val KW1281_BYTES = listOf(0x01, 0x8A)
+        private val SYNC_BYTES = listOf(0x55, 0x55)
 
         const val KW1281_TEXT =
             "Модулът е открит, но говори по стария протокол на VW (KW1281). Адаптерът в режим ELM327 не може да чете " +
                 "по него — това става само със собствения режим на MUCAR (приложението DollarFix+) или с VAG кабел."
+
+        /** The engine (01) of an old VW: KW1281 for VW's own reading, but standard OBD2 works. */
+        const val KW1281_ENGINE_TEXT =
+            "Компютърът на двигателя говори по стария протокол на VW (KW1281), който адаптерът в режим ELM327 не " +
+                "поддържа. Грешките на двигателя обаче се четат и изтриват по OBD2 — от „Грешки на двигателя“."
 
         /** Why a unit that woke up gave nothing, by its key bytes. */
         fun silentText(kw: List<Int>?): String {
@@ -492,9 +515,12 @@ class KLineDirect(private val s: ObdSession) {
 
         /** A unit that talks KWP2000 but refuses to give its trouble codes. */
         fun refusedText(nrc: Int?): String =
-            "Модулът отговаря по KWP2000, но отказва стандартното четене на грешки" +
-                (nrc?.let { " (${ModuleScanner.nrcText(it)})" } ?: "") + ". Пробвани са услуги 18, 13 и 17; " +
-                "вероятно иска протокола на производителя. Пратете лога."
+            "Модулът отговаря по KWP2000, но отказва всяко четене на грешки" +
+                (nrc?.let { " (${ModuleScanner.nrcText(it)})" } ?: "") + " — пробвани са всички стандартни начини " +
+                "(услуги 18, 13 и 17). Иска протокола на производителя, който адаптерът в режим ELM327 не поддържа."
+
+        fun kw1281Text(t: KLineTarget): String =
+            if (t.codes == KCodes.VAG && t.address == 0x01) KW1281_ENGINE_TEXT else KW1281_TEXT
 
         /** "1:01 2:8A" (the answer to AT KW) -> [0x01, 0x8A]. */
         fun keyWords(lines: List<String>): List<Int>? {

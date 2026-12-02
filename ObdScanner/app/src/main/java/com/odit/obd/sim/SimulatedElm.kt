@@ -119,6 +119,11 @@ class SimulatedElm(
         val keyWords: Pair<Int, Int> = 0xEF to 0x8F,
         /** Renault "ISO8": wakes on the 5-baud address 0x33 on ISO 9141, then answers its own address. */
         val iso8: Boolean = false,
+        /**
+         * Talks at 9600 baud: with the adapter at 10400 only its sync byte is read, twice (key bytes
+         * 55 55, as the Golf IV airbag in the real logs).
+         */
+        val baud9600: Boolean = false,
     )
 
     private val kUnits: Map<Int, KUnit> = when (scenario) {
@@ -126,6 +131,8 @@ class SimulatedElm(
             // 16684 = P0300 (0x412C), 17978 = P1570 (0x463A), 18010 has no SAE equivalent (0x465A).
             0x01 to KUnit("06A906032HN MARELLI 4LV", mutableListOf(Triple(0x41, 0x2C, 0x23), Triple(0x46, 0x3A, 0x23), Triple(0x46, 0x5A, 0x23)), null, slowOnly = true, vag = true),
             // The Golf IV cluster of the real log: KWP2000, key bytes 6B 8F. 18010 = immobilizer code (0x465A).
+            // Airbag at 9600 baud, speaking KW1281 (key bytes 55 55 when read at 10400).
+            0x15 to KUnit("1J0909609 AIRBAG", mutableListOf(), null, slowOnly = true, kw1281 = true, baud9600 = true),
             0x17 to KUnit("1J0920826 KOMBI+WEGFAHRSPERRE", mutableListOf(Triple(0x46, 0x5A, 0x23)), null, slowOnly = true, vag = true, keyWords = 0x6B to 0x8F),
             0x25 to KUnit("6X0953257 IMMO", mutableListOf(), null, slowOnly = true, kw1281 = true),
             0x56 to KUnit("1J0035180B RADIO", mutableListOf(), null, slowOnly = true, kw1281 = true),
@@ -148,6 +155,9 @@ class SimulatedElm(
 
     /** Wake-up address set by AT IIA (slow init). */
     private var initAddress = 0x33
+
+    /** AT IB 96: the adapter's K-line speed is 9600 baud instead of 10400. */
+    private var baud9600 = false
 
     /** Whether AT AL (long messages) is on. */
     private var allowLong = false
@@ -201,6 +211,11 @@ class SimulatedElm(
                 // The ISO8 unit wakes only on ISO 9141 (the real Scénic ignored the same address on protocol 4).
                 if (unit.iso8 && (initAddress != 0x33 || selected != '3')) return null
                 if (isBusy(addr)) return null
+                if (unit.baud9600 && !baud9600) {
+                    lastKeyWords = 0x55 to 0x55
+                    pendingDelayMs = 2_650
+                    return null
+                }
                 pendingDelayMs = 2_300
                 lastKeyWords = unit.keyWords.takeUnless { unit.kw1281 } ?: (0x01 to 0x8A)
                 // KW1281 sends a data block where the ELM327 waits for the inverted address; the adapter
@@ -343,7 +358,8 @@ class SimulatedElm(
         // The MUCAR clone prints the key bytes without leading zeros: "1:8 2:8".
         c == "KW" -> lastKeyWords?.let { listOf("1:%X 2:%X".format(it.first, it.second)) } ?: listOf("NO DATA")
         c.startsWith("IIA") -> { initAddress = c.substring(3).toInt(16); listOf("OK") }
-        c == "IB10" || c == "IB96" -> listOf("OK")
+        c == "IB10" -> { baud9600 = false; listOf("OK") }
+        c == "IB96" -> { baud9600 = true; listOf("OK") }
         c == "FI" -> {
             if (isOldCar && selected == '5') {
                 dropLink()

@@ -157,4 +157,17 @@ class OldVwTest {
         assertEquals(KLineSupport.NO, r.kLine)
         assertTrue(r.verdict.first().startsWith("Адаптерът не познава командите за K-line"))
     }
+
+    /**
+     * Real Golf IV logs: the airbag (15) answers the wake-up with key bytes 55 55 — its sync byte read
+     * twice, as when it talks at 9600 baud. The app asks it once more at 9600 and then sees what it is.
+     */
+    @Test
+    fun airbagWithKeyBytes5555IsAskedAgainAt9600Baud() = runBlocking {
+        val s = session(DemoScenario.OLD_VW)
+        val found = KLineDirect(s).scan(listOf(vag(0x15)), { _, _, _ -> }, {})
+        assertEquals(listOf(0x15), found.map { it.tx })
+        assertEquals(KLineDirect.KW1281_TEXT, found.single().readError)
+        assertTrue(log.export(emptyMap()).contains("ATIB96"))
+    }
 }
