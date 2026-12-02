@@ -341,12 +341,33 @@ class ObdSession(
 
     /** Mode 04. Also resets readiness monitors and freeze frame data. */
     suspend fun clearDtcs(): ClearResult {
-        val reply = request("04", 10_000)
+        var reply = request("04", 10_000)
         if (reply.positive(0x04).isNotEmpty()) {
             supportedCache = null
             return ClearResult(true, "Грешките са изтрити.")
         }
-        val nrc = reply.negative(0x04).firstOrNull()?.data?.getOrNull(2)
+        var nrc = reply.negative(0x04).firstOrNull()?.data?.getOrNull(2)
+        // 7F 04 78 = "working on it, the answer follows" (real Honda CR-V log): not a refusal. The
+        // adapter stops listening after this first answer, so ask once more with a long wait: a unit that
+        // has finished clearing confirms at once.
+        if (nrc == 0x78) {
+            pause(1_500)
+            runCatching { elm.send("ATSTFF", 2_000) }
+            reply = try {
+                request("04", 10_000)
+            } finally {
+                runCatching { elm.send("ATST32", 2_000) }
+            }
+            if (reply.positive(0x04).isNotEmpty()) {
+                supportedCache = null
+                return ClearResult(true, "Грешките са изтрити.")
+            }
+            nrc = reply.negative(0x04).firstOrNull()?.data?.getOrNull(2)
+            if (nrc == 0x78) {
+                supportedCache = null
+                return ClearResult(true, "Колата изтрива грешките (потвърждението се бави). Списъкът по-долу е прочетен след това.")
+            }
+        }
         return when {
             nrc == 0x22 -> ClearResult(false, "Автомобилът отказа: условията не са изпълнени. Изгасете двигателя, оставете запалването включено и опитайте отново.")
             nrc != null -> ClearResult(false, "Автомобилът отказа изтриването (код 0x%02X).".format(nrc))

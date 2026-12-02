@@ -268,6 +268,17 @@ fun ModulesScreen(vm: MainViewModel, snackbar: SnackbarHostState, onShare: (Stri
                     }
                 }
             }
+            if (isCan && m.finished && !m.scanning && m.error == null && m.modules.size == 1) {
+                item(key = "onlyEngine") {
+                    StatusCard(
+                        Tone.INFO,
+                        "Отговори само един модул",
+                        "Останалите модули на тази кола не отговарят на стандартните заявки по OBD букса. При някои " +
+                            "марки (например Honda и Toyota) ABS, airbag и таблото са на отделна шина или говорят " +
+                            "собствен протокол на марката, до който адаптерът в режим ELM327 не стига. Това не е повреда.",
+                    )
+                }
+            }
             val withCodes = m.modules.filter { it.dtcs.isNotEmpty() }
             if (withCodes.size > 1 && !m.scanning) {
                 item(key = "clearAll") {

@@ -214,4 +214,16 @@ class RealLogsTest {
         assertTrue(r.message, r.ok)
         assertTrue(again != null && again.readError == null && again.dtcs.isEmpty())
     }
+
+    /**
+     * Honda CR-V 2012 (version 2.5.3): the engine answered "clear" (04) with 7F 04 78, "response pending",
+     * and the app called that a refusal. Asked again, a unit that has finished clearing confirms.
+     */
+    @Test
+    fun hondaClearPendingIsNotARefusal() = runBlocking {
+        val s = replay("honda-crv3-clear-pending.txt")
+        assertEquals(ObdProtocol.CAN_29_500, s.connectVehicle(ObdProtocol.CAN_29_500) {})
+        val r = s.clearDtcs()
+        assertTrue(r.message, r.ok)
+    }
 }

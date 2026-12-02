@@ -1,0 +1,17 @@
+# odit-log 1
+# app: Check OBD 2.5.3 (18)
+# adapter: ELM327 v1.4b · Bluetooth LE
+# protocol: 7 ISO 15765-4 CAN (29 bit, 500 kbaud)
+# vehicle: Honda CR-V 2012
+# note: real log up to the first "04" (the engine answers 7F 04 78, "response pending"); the second "04"
+# note: and its positive answer are added by hand, as a unit that has finished clearing answers. VIN removed.
+11:56:58.673 > ATSP7
+11:56:58.728 < OK\r\r>
+11:56:58.728 > ATST32
+11:56:58.760 < OK\r\r>
+11:56:58.760 > 0100
+11:56:59.017 < 18DAF110 06 41 00 98 3B 80 11 55 \r\r>
+11:58:12.995 > 04
+11:58:13.251 < 18DAF110 03 7F 04 78 55 55 55 55 \r\r>
+11:58:15.000 > 04
+11:58:15.300 < 18DAF110 01 44 55 55 55 55 55 55 \r\r>
