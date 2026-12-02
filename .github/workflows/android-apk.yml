@@ -24,6 +24,13 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
+      # The screen tests (Robolectric) download an Android image from Maven on first use; that download
+      # sometimes fails on the runner and fails the build. Keep it between runs.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('ObdScanner/app/build.gradle.kts') }}
+          restore-keys: robolectric-
       - name: Tests and release APK
         run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
       - uses: actions/upload-artifact@v4
