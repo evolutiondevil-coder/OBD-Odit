@@ -6,6 +6,7 @@ on:
       - "ObdScanner/**"
       - "odit-data/**"
       - ".github/workflows/android-apk.yml"
+      - ".github/maven-mirror.init.gradle.kts"
   workflow_dispatch:
 
 permissions:
@@ -32,7 +33,7 @@ jobs:
           key: robolectric-${{ hashFiles('ObdScanner/app/build.gradle.kts') }}
           restore-keys: robolectric-
       - name: Tests and release APK
-        run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+        run: ./gradlew --no-daemon -I ../.github/maven-mirror.init.gradle.kts testDebugUnitTest assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: CheckOBD-apk
