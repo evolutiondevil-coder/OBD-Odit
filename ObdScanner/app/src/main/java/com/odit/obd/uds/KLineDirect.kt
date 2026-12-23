@@ -241,7 +241,7 @@ class KLineDirect(private val s: ObdSession) {
     /** Sends one request; the adapter wakes the bus up first if the link is not up. */
     private suspend fun send(hex: String, mode: Mode?, address: Int, timeoutMs: Long = 9_000): Answer {
         val r = try {
-            s.elm.sendDetailed(hex, timeoutMs)
+            s.sendToCar(hex, timeoutMs)
         } catch (_: ElmTimeoutException) {
             return Answer(null, emptyList(), "TIMEOUT")
         }

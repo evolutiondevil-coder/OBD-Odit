@@ -1,0 +1,27 @@
+# odit-log 1
+# app: Check OBD 2.5.2 (17)
+# adapter: ELM327 v1.4b · Bluetooth LE
+# protocol: 3 ISO 9141-2 (K-линия)
+# vehicle: Volkswagen Golf IV / Bora 2002
+# note: real log. AT H1 was accepted, yet the adapter printed answers without the sender's address until
+# note: the next AT Z. The answers with addresses further down are from the same log, after that AT Z.
+13:43:38.821 > ATH1
+13:43:39.315 < OK\r\r>
+13:44:30.006 > ATSP3
+13:44:30.065 < OK\r\r>
+13:44:30.066 > ATSTFF
+13:44:30.093 < OK\r\r>
+13:44:30.694 > 0100
+13:44:35.575 < BUS INIT: ...OK\r41 00 BE 3E A8 11 \r\r>
+13:44:35.575 > ATST32
+13:44:35.629 < OK\r\r>
+13:44:36.127 > 0101
+13:44:36.666 < 41 01 00 07 E5 E5 \r\r>
+13:46:46.386 > 03
+13:46:49.640 < BUS INIT: ...OK\r48 6B 10 43 00 00 00 00 00 00 06 \r\r>
+13:47:00.352 > 0101
+13:47:00.903 < 48 6B 10 41 01 00 07 E5 E5 D6 \r\r>
+13:47:00.915 > 0100
+13:47:01.463 < 48 6B 10 41 00 BE 3E A8 11 B9 \r\r>
+13:47:01.464 > 0120
+13:47:02.017 < 48 6B 10 41 20 80 00 10 00 B4 \r\r>

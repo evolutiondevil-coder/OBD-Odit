@@ -24,6 +24,13 @@ class Elm327(private val transport: ObdTransport, private val log: CommLog) {
 
     private val mutex = Mutex()
 
+    /**
+     * A command was written but its ">" has not come yet, because the caller was cancelled (live data
+     * left in the middle of a read) or stopped waiting. Its answer must not be taken for the answer to
+     * the next command: a late "41 0C ..." read as the reply to "03" would look like "no trouble codes".
+     */
+    private var awaitingPrompt = false
+
     /** Sends one command and returns the cleaned answer lines. */
     suspend fun send(command: String, timeoutMs: Long = 4_000): List<String> = sendDetailed(command, timeoutMs).lines
 
@@ -40,27 +47,55 @@ class Elm327(private val transport: ObdTransport, private val log: CommLog) {
     }
 
     private suspend fun exchange(command: String, timeoutMs: Long): String {
+        finishPrevious()
         drain()
         log.tx(command)
+        awaitingPrompt = true
         transport.write((command + "\r").toByteArray(Charsets.US_ASCII))
         val sb = StringBuilder()
-        val finished = withTimeoutOrNull(timeoutMs) {
-            while (true) {
-                val chunk = try {
-                    transport.incoming.receive()
-                } catch (e: ClosedReceiveChannelException) {
-                    throw TransportException("Връзката с адаптера прекъсна")
-                }
-                sb.append(String(chunk, Charsets.ISO_8859_1))
-                if (sb.indexOf(">") >= 0) break
-            }
+        val finished = try {
+            readToPrompt(sb, timeoutMs)
+        } finally {
+            if (sb.isNotEmpty()) log.rx(sb.toString())
         }
-        if (sb.isNotEmpty()) log.rx(sb.toString())
-        if (finished == null) {
+        if (!finished) {
             log.note("няма отговор след $timeoutMs ms")
             throw ElmTimeoutException(command)
         }
         return sb.toString()
+    }
+
+    /** Collects what the adapter sends up to ">"; false when it does not come within [timeoutMs]. */
+    private suspend fun readToPrompt(into: StringBuilder, timeoutMs: Long): Boolean = withTimeoutOrNull(timeoutMs) {
+        while (true) {
+            val chunk = try {
+                transport.incoming.receive()
+            } catch (e: ClosedReceiveChannelException) {
+                throw TransportException("Връзката с адаптера прекъсна")
+            }
+            into.append(String(chunk, Charsets.ISO_8859_1))
+            if (into.indexOf(">") >= 0) {
+                awaitingPrompt = false
+                break
+            }
+        }
+        true
+    } ?: false
+
+    /**
+     * Lets an abandoned command end before the next one is sent: most are over in a moment; a longer one
+     * (a K-line wake-up) is interrupted with a space, which an ELM327 takes as "stop" and otherwise ignores
+     * (an empty line would repeat the last command).
+     */
+    private suspend fun finishPrevious() {
+        if (!awaitingPrompt) return
+        val rest = StringBuilder()
+        if (!readToPrompt(rest, SETTLE_MS)) {
+            transport.write(byteArrayOf(' '.code.toByte()))
+            readToPrompt(rest, SETTLE_MS)
+        }
+        if (rest.isNotEmpty()) log.rx(rest.toString())
+        awaitingPrompt = false
     }
 
     private fun drain() {
@@ -68,6 +103,8 @@ class Elm327(private val transport: ObdTransport, private val log: CommLog) {
     }
 
     companion object {
+        private const val SETTLE_MS = 1_000L
+
         /** true / false when the raw answer reports a K-line wake-up ("BUS INIT: ...OK" / "...ERROR"). */
         fun busInit(raw: String): Boolean? {
             val line = raw.substringBefore('>').replace('\n', '\r').split('\r')

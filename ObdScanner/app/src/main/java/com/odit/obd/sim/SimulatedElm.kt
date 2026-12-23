@@ -32,7 +32,14 @@ class SimulatedElm(
      * AT ST the answer comes while the next address is being asked.
      */
     private val slowEngine: Boolean = false,
+    /** Understands the number of expected answers after a request ("010C1"), like an ELM327 from v1.3 on. */
+    private val answerCount: Boolean = true,
+    /** The car answers several live values asked in one request. */
+    private val jointRequests: Boolean = true,
 ) : ObdTransport {
+
+    /** Requests to the car so far (for tests). */
+    val requests = mutableListOf<String>()
 
     /** Car for a demo scenario. */
     constructor(
@@ -331,8 +338,11 @@ class SimulatedElm(
         val c = raw.replace(" ", "").uppercase()
         if (c.isEmpty()) return emptyList()
         if (c.startsWith("AT")) return at(c.substring(2))
-        if (!c.all { it in '0'..'9' || it in 'A'..'F' } || c.length % 2 != 0) return listOf("?")
+        if (!c.all { it in '0'..'9' || it in 'A'..'F' }) return listOf("?")
+        // "010C1": the last single digit is the number of answers to wait for.
+        if (c.length % 2 != 0 && (c.length < 3 || !answerCount)) return listOf("?")
         val req = IntArray(c.length / 2) { c.substring(it * 2, it * 2 + 2).toInt(16) }
+        requests += c
         return obd(req)
     }
 
@@ -488,7 +498,15 @@ class SimulatedElm(
     private fun engine(req: IntArray): IntArray? {
         val sid = req[0]
         return when (sid) {
-            0x01 -> if (req.size >= 2) pid(req[1])?.let { intArrayOf(0x41, req[1]) + it } else null
+            0x01 -> when {
+                req.size == 2 -> pid(req[1])?.let { intArrayOf(0x41, req[1]) + it }
+                // Several values in one request: only on CAN, at most six; the ones it lacks are left out.
+                req.size in 3..7 && carProtocol == '6' && jointRequests -> {
+                    val body = req.drop(1).flatMap { p -> pid(p)?.let { listOf(p) + it.toList() }.orEmpty() }
+                    if (body.isEmpty()) null else intArrayOf(0x41) + body.toIntArray()
+                }
+                else -> null
+            }
             0x02 -> if (req.size >= 3) freeze(req[1])?.let { intArrayOf(0x42, req[1], 0x00) + it } else null
             0x03 -> dtcPayload(0x03, engineStored)
             0x07 -> dtcPayload(0x07, enginePending)

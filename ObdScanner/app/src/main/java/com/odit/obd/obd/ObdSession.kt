@@ -3,6 +3,7 @@ package com.odit.obd.obd
 import com.odit.obd.elm.CommLog
 import com.odit.obd.elm.EcuMessage
 import com.odit.obd.elm.Elm327
+import com.odit.obd.elm.ElmAnswer
 import com.odit.obd.elm.ElmErrors
 import com.odit.obd.elm.ElmTimeoutException
 import com.odit.obd.elm.ObdProtocol
@@ -112,7 +113,6 @@ class ObdSession(
         }
     }
 
-    /** Finds the protocol of the car. [preferred] is the one that worked last time, tried first. */
     /**
      * Finds the car's protocol. [preferred] is the one used last; [known] are those of the other cars
      * seen with this adapter: the user may own several (real logs: a Clio IV on CAN, then a Golf IV on
@@ -121,6 +121,8 @@ class ObdSession(
     suspend fun connectVehicle(preferred: ObdProtocol?, known: List<ObdProtocol> = emptyList(), progress: (String) -> Unit): ObdProtocol {
         vehicleConnected = false
         supportedCache = null
+        shortWait = false
+        needsLongWait = false
         attemptLog.clear()
         attempts = emptyList()
         val tried = mutableSetOf<ObdProtocol>()
@@ -209,6 +211,7 @@ class ObdSession(
             if (firstMs < 0) firstMs = clock() - started
             if (reply?.busInit == true) woke = true
             if (lines.any { it.replace(" ", "").contains("4100") }) {
+                if (ResponseParser.headersMissing("0100", lines)) restoreHeaders()
                 ok = true
                 answer = "OK"
                 break
@@ -241,9 +244,72 @@ class ObdSession(
 
     // --------------------------------------------------------------- requests
 
+    /**
+     * Sends a request to the car and makes sure its answer can be read: puts the addresses back on when
+     * the adapter stopped printing them, and sets the adapter up again when it restarted by itself (its
+     * supply dips while the engine is cranked).
+     */
+    internal suspend fun sendToCar(cmd: String, timeoutMs: Long): ElmAnswer {
+        var a = elm.sendDetailed(cmd, timeoutMs)
+        if (vehicleConnected && !adapterDirty && adapterRestarted(a.lines)) {
+            log.note("адаптерът се рестартира сам — настройвам го отново")
+            resetAdapter()
+            runCatching { elm.send("ATSP${protocol.code}", 2_000) }
+            runCatching { elm.send("ATST32", 2_000) }
+            a = elm.sendDetailed(cmd, timeoutMs)
+        }
+        if (ResponseParser.headersMissing(cmd, a.lines)) {
+            restoreHeaders()
+            a = elm.sendDetailed(cmd, timeoutMs)
+        }
+        return a
+    }
+
+    private suspend fun restoreHeaders() {
+        log.note("адаптерът отговаря без адреса на модула — включвам адресите отново")
+        runCatching { elm.send("ATH1", 2_000) }
+    }
+
+    private fun adapterRestarted(lines: List<String>) =
+        lines.any { it.contains("ELM327", ignoreCase = true) || it.contains("LV RESET", ignoreCase = true) }
+
+    /** The short answer time for live data is set in the adapter (see [liveRequest]). */
+    private var shortWait = false
+
+    /** With the short answer time this car's answers did not arrive: do not use it again. */
+    private var needsLongWait = false
+
+    /**
+     * A request for live data. On CAN a control unit answers within 50 ms, so the adapter waits 100 ms
+     * instead of 200; if a car turns out slower, it goes back to the usual time.
+     */
+    internal suspend fun liveRequest(cmd: String): ObdReply {
+        if (adapterDirty) restoreObdDefaults()
+        if (protocol.isCan && !needsLongWait && !shortWait) {
+            runCatching { elm.send("ATST19", 2_000) }
+            shortWait = true
+        }
+        val lines = sendToCar(cmd, 3_000).lines
+        val reply = ObdReply(lines, ResponseParser.parse(lines, protocol), ElmErrors.find(lines))
+        if (shortWait && reply.noData) {
+            normalWait()
+            val again = sendToCar(cmd, 3_000).lines
+            val second = ObdReply(again, ResponseParser.parse(again, protocol), ElmErrors.find(again))
+            if (!second.noData) needsLongWait = true
+            return second
+        }
+        return reply
+    }
+
+    private suspend fun normalWait() {
+        shortWait = false
+        runCatching { elm.send("ATST32", 2_000) }
+    }
+
     suspend fun request(cmd: String, timeoutMs: Long = 5_000): ObdReply {
         if (adapterDirty) restoreObdDefaults()
-        var lines = elm.send(cmd, timeoutMs)
+        if (shortWait) normalWait()
+        var lines = sendToCar(cmd, timeoutMs).lines
         if (ElmErrors.find(lines) == "BUS INIT ERROR" && isKLine(protocol)) {
             // The adapter lost the link and could not wake the unit again. A unit that was in a
             // session ignores wake-ups until the session times out (5 s), so wait that out once.
@@ -251,7 +317,7 @@ class ObdSession(
             val wait = if (busy != null) (P3_WAIT_MS - elapsed(busy)).coerceIn(1_000, P3_WAIT_MS) else P3_WAIT_MS
             note("K-line: събуждането не успя, нов опит след ${wait / 1000.0} с")
             pause(wait)
-            lines = elm.send(cmd, timeoutMs)
+            lines = sendToCar(cmd, timeoutMs).lines
         }
         val error = ElmErrors.find(lines)
         val messages = ResponseParser.parse(lines, protocol)
@@ -260,13 +326,14 @@ class ObdSession(
 
     /** Raw request for the module scanner (no automatic restore). */
     internal suspend fun rawRequest(cmd: String, timeoutMs: Long = 2_000): ObdReply {
-        val lines = elm.send(cmd, timeoutMs)
+        val lines = sendToCar(cmd, timeoutMs).lines
         return ObdReply(lines, ResponseParser.parse(lines, protocol), ElmErrors.find(lines))
     }
 
     /** Undo header / filter / flow-control changes made for module access. */
     suspend fun restoreObdDefaults() {
         adapterDirty = false
+        shortWait = false // every path below sets the usual answer time
         if (kLineDirty) {
             // Header, wake-up message, init address and protocol were changed: reset the adapter.
             // Not AT D: on the MUCAR clone it keeps the custom header (and echo), so every OBD request
@@ -315,15 +382,36 @@ class ObdSession(
 
     // ------------------------------------------------------------------- DTCs
 
-    /** Mode 03 (stored), 07 (pending) or 0A (permanent) from every OBD control unit. */
+    /**
+     * Mode 03 (stored), 07 (pending) or 0A (permanent) from every OBD control unit.
+     *
+     * An empty list for mode 03 means that the car said it has no codes. When nobody answers, this throws
+     * instead: silence must never be shown as "no faults". (07 and 0A are optional for a car.)
+     */
     suspend fun readDtcs(mode: Int): List<EcuDtc> {
         val kind = when (mode) {
             0x07 -> DtcKind.PENDING
             0x0A -> DtcKind.PERMANENT
             else -> DtcKind.STORED
         }
-        val reply = request("%02X".format(mode), 8_000)
-        if (reply.error != null && reply.error != "NO DATA") throw IOException("Грешка от адаптера: ${reply.error}")
+        val cmd = "%02X".format(mode)
+        var reply = request(cmd, 8_000)
+        fun answers() = reply.positive(mode)
+        val pending = reply.negative(mode).any { it.data[2] == 0x78 }
+        if (answers().any { !it.complete } || (mode == 0x03 && answers().isEmpty())) {
+            pause(if (pending) 1_500 else 300)
+            reply = request(cmd, 8_000)
+        }
+        if (reply.error != null && reply.error != "NO DATA" && answers().isEmpty()) {
+            throw IOException("Грешка от адаптера: ${reply.error}")
+        }
+        if (mode == 0x03 && answers().isEmpty()) {
+            // Before CAN a unit without codes may stay silent; the count it reports in 01 01 settles it.
+            val r = readiness()
+            if (r == null || r.milOn || r.dtcCount > 0) {
+                throw IOException("Колата не отговори на заявката за грешки, затова не може да се каже дали има. Опитайте отново.")
+            }
+        }
         val result = mutableListOf<EcuDtc>()
         for (m in reply.positive(mode)) {
             var payload = m.data.drop(1)

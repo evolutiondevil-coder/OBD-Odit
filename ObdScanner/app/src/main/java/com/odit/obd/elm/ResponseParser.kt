@@ -37,6 +37,34 @@ object ResponseParser {
     private fun bytes(hex: String): IntArray = IntArray(hex.length / 2) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16) }
 
     /**
+     * True when the adapter answered [command] without the sender's address, although AT H1 was accepted
+     * earlier. Real Golf IV log (2.5.2): "41 01 00 07 E5 E5" instead of "48 6B 10 41 01 00 07 E5 E5 D6" for
+     * a whole session. Read as if the address were there, such an answer is silently wrong or lost.
+     */
+    fun headersMissing(command: String, lines: List<String>): Boolean {
+        val cmd = command.replace(" ", "")
+        if (cmd.length < 2 || !isHex(cmd) || cmd.uppercase().startsWith("AT")) return false
+        val sid = cmd.substring(0, 2).toInt(16)
+        // The byte after the service in a positive answer is the one asked for (not for 03, 04, 07...).
+        val pid = if (sid in WITH_PID && cmd.length >= 4) cmd.substring(2, 4).toInt(16) else null
+        return lines.any { raw ->
+            // Long CAN answers without addresses are numbered: "014", "0: 49 02 01 ...".
+            if (Regex("""^[0-9A-Fa-f]:.*""").matches(raw.trim())) return@any true
+            val line = raw.replace(" ", "")
+            if (!isHex(line) || line.length % 2 != 0) return@any false
+            val b = bytes(line)
+            val answers = (b[0] == sid + 0x40 && (pid == null || b.getOrNull(1) == pid)) ||
+                (b.size == 3 && b[0] == 0x7F && b[1] == sid)
+            // With addresses the service byte is the fourth: "41 6B 10 41 00 ..." (J1850) is a normal answer.
+            val addressed = b.size >= 5 && (b[3] == sid + 0x40 || b[3] == 0x7F)
+            answers && !addressed
+        }
+    }
+
+    /** Services whose positive answer repeats the first request byte. */
+    private val WITH_PID = setOf(0x01, 0x02, 0x09, 0x21, 0x22, 0x1A, 0x19)
+
+    /**
      * Parses lines printed by the ELM327 with headers ON (ATH1) into messages.
      * CAN answers are re-assembled from ISO-TP frames per sender.
      */

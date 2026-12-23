@@ -8,6 +8,7 @@ import com.odit.obd.obd.Brand
 import com.odit.obd.obd.Dtc
 import com.odit.obd.obd.DtcDatabase
 import com.odit.obd.obd.DtcKind
+import com.odit.obd.obd.LiveReader
 import com.odit.obd.obd.ObdSession
 import com.odit.obd.obd.Pids
 import com.odit.obd.obd.Readiness
@@ -15,7 +16,12 @@ import com.odit.obd.sim.SimulatedElm
 import com.odit.obd.uds.DiagType
 import com.odit.obd.uds.ModuleCatalog
 import com.odit.obd.uds.ModuleScanner
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -276,5 +282,142 @@ class ObdSessionTest {
         val r = Readiness.decode(0x00, 0x0F, 0x48, 0x40)
         assertTrue(r.diesel)
         assertEquals(listOf("Филтър за твърди частици (DPF)"), r.incomplete.map { it.name })
+    }
+
+    // ------------------------------------------------------------- answers that must not be misread
+
+    @Test
+    fun answersWithoutAddressesAreRecognised() {
+        fun missing(cmd: String, vararg lines: String) = ResponseParser.headersMissing(cmd, lines.toList())
+        assertTrue(missing("0101", "41 01 00 07 E5 E5"))
+        assertTrue(missing("1089", "7F 10 12"))
+        assertTrue(missing("03", "43 01 03 01"))
+        assertTrue(missing("0902", "014", "0: 49 02 01 57 56 57", "1: 5A 5A 5A"))
+        // Normal answers of every protocol.
+        assertFalse(missing("0101", "48 6B 10 41 01 00 07 E5 E5 D6"))
+        assertFalse(missing("0100", "41 6B 10 41 00 BE 3E A8 11 B2"))
+        assertFalse(missing("1089", "83 F1 17 7F 10 12 2C"))
+        assertFalse(missing("0100", "7E8 06 41 00 98 3B A0 11 AA"))
+        assertFalse(missing("03", "18DAF110 02 43 00 55 55 55 55 55"))
+        assertFalse(missing("03", "NO DATA"))
+        assertFalse(missing("ATRV", "12.6V"))
+    }
+
+    /** A transport whose answers the test sends by hand. */
+    private class ManualTransport : com.odit.obd.bt.ObdTransport {
+        val written = mutableListOf<String>()
+        private val channel = kotlinx.coroutines.channels.Channel<ByteArray>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        override val description = "manual"
+        override val incoming get() = channel
+        override suspend fun connect() {}
+        override suspend fun write(data: ByteArray) { written += String(data) }
+        fun answer(text: String) { channel.trySend(text.toByteArray()) }
+        override fun close() { channel.close() }
+    }
+
+    /**
+     * Leaving live data in the middle of a read and opening "Грешки": the late answer to 010C must not be
+     * taken for the answer to 03 (it has no codes in it, so it looked like "no faults").
+     */
+    @Test
+    fun lateAnswerOfAnAbandonedCommandIsNotTakenForTheNextOne() = runBlocking {
+        val t = ManualTransport()
+        val elm = Elm327(t, CommLog())
+        val live = launch { elm.send("010C") }
+        while (t.written.isEmpty()) yield()
+        live.cancelAndJoin()
+
+        val codes = async { elm.send("03") }
+        repeat(20) { yield() }
+        // The answer to 010C comes only now, whatever has been written meanwhile.
+        t.answer("7E8 04 41 0C 00 00 AA AA AA \r\r>")
+        while (t.written.last() != "03\r") yield()
+        repeat(20) { yield() }
+        t.answer("7E8 04 43 01 03 01 AA AA AA \r\r>")
+        assertEquals(listOf("7E8 04 43 01 03 01 AA AA AA"), codes.await())
+    }
+
+    /** Nobody answers "03": that is not "no trouble codes". */
+    @Test
+    fun silenceIsNotReportedAsNoFaults() = runBlocking {
+        val log = """
+            # odit-log 1
+            00:00:00.000 > ATSP6
+            00:00:00.010 < OK\r\r>
+            00:00:00.020 > 0100
+            00:00:00.030 < 7E8 06 41 00 98 3B A0 11 AA \r\r>
+            00:00:00.040 > 03
+            00:00:00.050 < NO DATA\r\r>
+            00:00:00.060 > 03
+            00:00:00.070 < NO DATA\r\r>
+            00:00:00.080 > 0101
+            00:00:00.090 < 7E8 06 41 01 81 07 E5 E5 AA \r\r>
+        """.trimIndent()
+        val l = CommLog()
+        val s = ObdSession(Elm327(com.odit.obd.sim.ReplayTransport(log), l), l).also { it.timeScale = 0.01 }
+        s.connectVehicle(ObdProtocol.CAN_11_500) {}
+        val e = runCatching { s.readDtcs(0x03) }.exceptionOrNull()
+        assertTrue(e is java.io.IOException)
+        assertTrue(e!!.message!!.contains("не отговори"))
+    }
+
+    // ------------------------------------------------------------------ fast live data
+
+    private fun liveOn(sim: SimulatedElm): Pair<ObdSession, SimulatedElm> = runBlocking {
+        val log = CommLog()
+        val s = ObdSession(Elm327(sim, log), log)
+        s.initAdapter()
+        s.connectVehicle(null) {}
+        sim.requests.clear()
+        s to sim
+    }
+
+    private suspend fun readAll(r: LiveReader, pids: List<Int>): Map<Int, Double?> {
+        val out = LinkedHashMap<Int, Double?>()
+        r.read(pids) { pid, data -> out[pid] = data?.let { Pids.all[pid]!!.decode(it) } }
+        return out
+    }
+
+    @Test
+    fun liveValuesAreAskedTogetherOnCan() = runBlocking {
+        val (s, sim) = liveOn(SimulatedElm('6'))
+        val reader = LiveReader(s)
+        val pids = listOf(0x0D, 0x05, 0x04, 0x11, 0x0F, 0x42, 0x0B, 0x2F)
+        val v = readAll(reader, pids)
+        assertEquals(pids.toSet(), v.keys)
+        assertEquals(88.0, v[0x05]!!, 0.01)
+        assertEquals(14.19, v[0x42]!!, 0.01)
+        // Eight values in two requests instead of eight.
+        assertEquals(listOf("010D0504110F42", "010B2F"), sim.requests)
+        // The trouble codes read right after get the usual waiting time back.
+        assertEquals(2, s.readDtcs(0x03).count { it.ecu == "7E8" })
+    }
+
+    @Test
+    fun liveValuesFallBackWhenTheCarTakesOnlyOneAtATime() = runBlocking {
+        val (s, sim) = liveOn(SimulatedElm('6', jointRequests = false, answerCount = false))
+        val reader = LiveReader(s)
+        val v = readAll(reader, listOf(0x05, 0x04))
+        assertEquals(88.0, v[0x05]!!, 0.01)
+        assertEquals(33.3, v[0x04]!!, 0.1)
+        sim.requests.clear()
+        readAll(reader, listOf(0x05, 0x04))
+        assertEquals(listOf("0105", "0104"), sim.requests)
+    }
+
+    @Test
+    fun liveValuesOnKLineSayHowManyAnswersToExpect() = runBlocking {
+        val (s, sim) = liveOn(SimulatedElm('3'))
+        val reader = LiveReader(s)
+        assertEquals(88.0, readAll(reader, listOf(0x05))[0x05]!!, 0.01)
+        assertTrue(sim.requests.any { it.startsWith("0105") && it.length == 5 })
+    }
+
+    @Test
+    fun jointAnswerThatDoesNotFitIsRejected() {
+        val ok = LiveReader.split(intArrayOf(0x41, 0x0C, 0x0F, 0xA0, 0x0D, 0x00, 0x05, 0x7B), listOf(0x0C, 0x0D, 0x05))!!
+        assertEquals(1000.0, Pids.all[0x0C]!!.decode(ok[0x0C]!!)!!, 0.01)
+        assertNull(LiveReader.split(intArrayOf(0x41, 0x0C, 0x0F), listOf(0x0C)))
+        assertNull(LiveReader.split(intArrayOf(0x41, 0x0D, 0x00), listOf(0x0C)))
     }
 }

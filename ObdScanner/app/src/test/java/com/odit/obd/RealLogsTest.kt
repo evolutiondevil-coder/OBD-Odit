@@ -226,4 +226,21 @@ class RealLogsTest {
         val r = s.clearDtcs()
         assertTrue(r.message, r.ok)
     }
+
+    /**
+     * Golf IV (version 2.5.2): the adapter accepted AT H1 but answered without the sender's address for a
+     * whole session ("41 01 00 07 E5 E5"). The lamp, readiness and supported values were then misread.
+     */
+    @Test
+    fun golf4AnswersWithoutAddressesAreAskedAgain() = runBlocking {
+        val s = replay("vw-golf4-headers-lost.txt")
+        assertEquals(ObdProtocol.ISO_9141, s.connectVehicle(ObdProtocol.ISO_9141) {})
+        val r = s.readiness()!!
+        assertEquals(false, r.milOn)
+        assertEquals(0, r.dtcCount)
+        // 07 E5 E5: every monitor the car has is still incomplete.
+        assertEquals(0, r.monitors.count { it.name == "Катализатор" && it.complete })
+        assertTrue(0x0C in s.supportedPids())
+        assertTrue(s.readDtcs(0x03).isEmpty())
+    }
 }

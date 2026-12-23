@@ -1,17 +1,18 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.odit.obd"
-    compileSdk = 35
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "com.odit.obd"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 21
         versionName = "2.5.6"
     }
@@ -44,50 +45,72 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
         compose = true
         buildConfig = true
     }
-    // The data packs (WMI, VIN rules, trouble codes...) live in ../../odit-data so they can also be
-    // published for download; the same files are bundled into the APK as the offline baseline.
-    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/oditData"))
-
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // The screen tests are the slow part: run test classes side by side.
+            it.maxParallelForks = (Runtime.getRuntime().availableProcessors() * 3 / 4).coerceIn(1, 4)
+            it.maxHeapSize = "1536m"
+        }
     }
 }
 
-val copyOditData by tasks.registering(Copy::class) {
-    from(rootProject.file("../odit-data")) {
-        include("manifest.json", "packs/*.json")
+/** Copies the data packs into the assets, under "odit-data". */
+abstract class CopyOditData : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val source: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @get:Inject
+    abstract val files: FileSystemOperations
+
+    @TaskAction
+    fun copy() {
+        files.sync {
+            from(source) { include("manifest.json", "packs/*.json") }
+            into(output.dir("odit-data"))
+        }
     }
-    into(layout.buildDirectory.dir("generated/oditData/odit-data"))
 }
-tasks.named("preBuild") { dependsOn(copyOditData) }
+
+// The data packs (WMI, VIN rules, trouble codes...) live in ../../odit-data so they can also be
+// published for download; the same files are bundled into the APK as the offline baseline.
+val copyOditData = tasks.register<CopyOditData>("copyOditData") {
+    source.set(rootProject.layout.projectDirectory.dir("../odit-data"))
+}
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(copyOditData, CopyOditData::output)
+    }
+}
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2025.05.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
-    implementation("androidx.core:core-ktx:1.16.0")
-    implementation("androidx.activity:activity-compose:1.10.1")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.1")
+    implementation("androidx.core:core-ktx:1.20.0")
+    implementation("androidx.activity:activity-compose:1.13.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
     // Real org.json for plain JVM tests (Android's copy is only a stub there).
     testImplementation("org.json:json:20240303")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     // UI flow test: runs the real app in demo mode on Robolectric and saves screenshots.
-    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
