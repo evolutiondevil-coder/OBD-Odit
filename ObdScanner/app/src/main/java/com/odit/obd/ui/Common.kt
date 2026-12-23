@@ -48,9 +48,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,6 +73,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -90,6 +95,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.odit.obd.R
 import com.odit.obd.obd.DtcKind
+import com.odit.obd.obd.Severity
 
 // ------------------------------------------------------------------ background
 
@@ -160,9 +166,7 @@ fun Page(
         topBar = {
             // Not see-through: lists scroll under the bar, and their text must not show behind the title.
             Column(
-                Modifier.background(
-                    Brush.verticalGradient(listOf(Palette.BackgroundTop, Palette.BackgroundTop.copy(alpha = 0.96f))),
-                ),
+                Modifier.background(Palette.BackgroundTop),
             ) {
                 TopAppBar(
                     title = {
@@ -196,7 +200,51 @@ fun Page(
                 BusyStrip(busy)
             }
         },
-    ) { padding -> content(padding) }
+    ) { padding ->
+        // On a tablet or a turned phone the cards keep a readable width, in the middle.
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = MAX_WIDTH).fillMaxSize()) { content(padding) }
+        }
+    }
+}
+
+/** Widest the content of a page gets. */
+val MAX_WIDTH = 640.dp
+
+/** Room around a list that scrolls under the title bar. */
+fun listPadding(page: PaddingValues) = PaddingValues(
+    start = 18.dp, end = 18.dp,
+    top = page.calculateTopPadding() + 6.dp, bottom = page.calculateBottomPadding() + 28.dp,
+)
+
+/** The share button of the title bar: the report as a PDF or as text. */
+@Composable
+fun ShareAction(vm: MainViewModel, actions: AppActions, enabled: Boolean) {
+    var open by remember { androidx.compose.runtime.mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, enabled = enabled) { Icon(Icons.Filled.Share, contentDescription = "Сподели") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Palette.SurfaceHigh, shape = RoundedCornerShape(18.dp)) {
+            DropdownMenuItem(
+                text = { Text("PDF отчет") },
+                leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = Palette.Primary) },
+                onClick = { open = false; actions.sharePdf() },
+            )
+            DropdownMenuItem(
+                text = { Text("Като текст") },
+                leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null, tint = Palette.Info) },
+                onClick = { open = false; actions.shareText(vm.report().toText()) },
+            )
+        }
+    }
+}
+
+/** A line of a list with a coloured dot. */
+@Composable
+fun Bullet(text: String, color: Color) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.padding(top = 8.dp).size(6.dp).clip(CircleShape).background(color))
+        Text(text.tidy(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    }
 }
 
 /** A thin moving light under the title while the app talks to the car, and what it is doing. */
@@ -585,6 +633,16 @@ fun AppearIn(index: Int = 0, content: @Composable () -> Unit) {
 
 /** "1 грешка", "2 грешки". */
 fun errorsText(n: Int): String = if (n == 1) "1 грешка" else "$n грешки"
+
+/** "1 модул", "7 модула". */
+fun modulesText(n: Int): String = if (n == 1) "1 модул" else "$n модула"
+
+fun severityColor(s: Severity): Color = when (s) {
+    Severity.STOP, Severity.HIGH -> Palette.Bad
+    Severity.MEDIUM -> Palette.Warn
+    Severity.LOW -> Palette.Info
+    Severity.UNKNOWN -> Palette.Muted
+}
 
 fun kindColor(kind: DtcKind): Color = when (kind) {
     DtcKind.ACTIVE, DtcKind.STORED -> Palette.Bad

@@ -41,14 +41,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.odit.obd.garage.CarRecord
-import com.odit.obd.garage.ScanRecord
 import com.odit.obd.vehicle.Confidence
 import com.odit.obd.vehicle.Field
 import com.odit.obd.vehicle.UserVehicle
 import com.odit.obd.vehicle.VehicleIdentity
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /** "Golf V (вероятно)", "2008", "1.4 TSI (ръчно)". */
 fun fieldText(f: Field<*>): String = when (f.confidence) {
@@ -123,7 +119,7 @@ fun VehicleFormFields(f: VehicleFormState) {
     OutlinedTextField(f.engine, { f.engine = it }, label = { Text("Двигател (напр. 1.9 TDI)") }, singleLine = true, colors = fieldColors(), modifier = Modifier.fillMaxWidth())
 }
 
-private const val FORM_HINT = "Заглавието се показва вместо марката и модела. Останалите полета поправят разчетеното " +
+internal const val FORM_HINT = "Заглавието се показва вместо марката и модела. Останалите полета поправят разчетеното " +
     "от VIN и от интернет и имат предимство пред него. Празно поле връща автоматичната стойност."
 
 @Composable
@@ -152,105 +148,3 @@ fun EditVehicleDialog(v: VehicleIdentity, user: UserVehicle, title: String?, onS
 
 /** The car's name: the user's own title, else make and model. */
 fun carTitle(c: CarRecord?, v: VehicleIdentity): String? = c?.title ?: vehicleTitle(v)
-
-private val dateFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US)
-
-private fun historyText(h: ScanRecord): String {
-    val what = when (h.kind) {
-        ScanRecord.OBD -> "Грешки на двигателя"
-        ScanRecord.MODULES -> "Сканиране на модулите"
-        ScanRecord.CLEAR -> "Изтриване"
-        ScanRecord.SERVICE -> return "${dateFmt.format(Date(h.time))} · Обслужване${h.note?.let { " ($it)" }.orEmpty()}"
-        else -> h.kind
-    }
-    val codes = if (h.codes.isEmpty()) "няма грешки" else h.codes.joinToString(", ")
-    return "${dateFmt.format(Date(h.time))} · $what${h.note?.let { " ($it)" }.orEmpty()}: $codes"
-}
-
-@Composable
-fun GarageScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
-    var expanded by remember { mutableStateOf<String?>(null) }
-    var confirmDelete by remember { mutableStateOf<CarRecord?>(null) }
-    var editing by remember { mutableStateOf<String?>(null) }
-    Page(title = "Гараж", busy = null, snackbar = snackbar, onBack = { vm.closeGarage() }) { padding ->
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 18.dp, end = 18.dp,
-                top = padding.calculateTopPadding() + 6.dp, bottom = padding.calculateBottomPadding() + 28.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (vm.garageCars.isEmpty()) {
-                item {
-                    BigState(
-                        Icons.Filled.Warehouse, Tone.INFO, "Гаражът е празен",
-                        "Тук ще се появят колите, с които сте се свързвали: марка, модел, открити модули и история " +
-                            "на сканиранията. Всичко се пази само на телефона.",
-                    )
-                }
-            }
-            items(vm.garageCars, key = { it.id }) { c ->
-                val id = vm.identityOf(c)
-                InfoCard(modifier = Modifier.clip(RoundedCornerShape(24.dp)).clickable { expanded = if (expanded == c.id) null else c.id }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        GlowIcon(Icons.Filled.DirectionsCar, Palette.Accent)
-                        Column(Modifier.weight(1f)) {
-                            Text((carTitle(c, id) ?: c.name ?: "Автомобил").tidy(), style = MaterialTheme.typography.titleMedium)
-                            if (c.title != null) vehicleTitle(id)?.let { Hint(it) }
-                            Text(
-                                c.vin ?: "без VIN",
-                                fontFamily = FontFamily.Monospace,
-                                color = Palette.Muted,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            Hint("Последно: " + dateFmt.format(Date(c.lastSeen)))
-                        }
-                        Icon(
-                            if (expanded == c.id) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = Palette.Muted,
-                        )
-                    }
-                    if (expanded == c.id && editing == c.id) {
-                        val f = rememberVehicleForm(id, c.user, c.title)
-                        Hint(FORM_HINT)
-                        VehicleFormFields(f)
-                        FormButtons(
-                            "Запази", true,
-                            onSave = { vm.editGarageCar(c.id, f.title(), f.user()); editing = null },
-                            onCancel = { editing = null },
-                        )
-                    } else if (expanded == c.id) {
-                        VehicleRows(id)
-                        c.protocol?.let { p -> com.odit.obd.elm.ObdProtocol.fromCode(p)?.let { KeyValue("Протокол", it.title) } }
-                        if (c.modules.isNotEmpty()) {
-                            KeyValue("Модули", c.modules.joinToString { it.name ?: it.ident ?: it.header })
-                        }
-                        KeyValue("Обслужване", serviceLine(c.service.status()))
-                        LinkButton("Обслужване и напомняне", onClick = { vm.openService(c.id) }, icon = Icons.Filled.Build)
-                        SectionTitle("История (${c.history.size})")
-                        for (h in c.history.reversed().take(20)) {
-                            Hint(historyText(h), color = Palette.Text)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            LinkButton("Редактирай", onClick = { editing = c.id }, icon = Icons.Filled.Edit)
-                            LinkButton("Изтрий от гаража", onClick = { confirmDelete = c }, color = Palette.Bad, icon = Icons.Filled.Delete)
-                        }
-                    }
-                }
-            }
-        }
-    }
-    confirmDelete?.let { c ->
-        AlertDialog(
-            onDismissRequest = { confirmDelete = null },
-            containerColor = Palette.Surface,
-            icon = { GlowIcon(Icons.Filled.Delete, Palette.Bad) },
-            title = { Text("Изтриване от гаража?") },
-            text = { Text("Изтриват се запомнените данни и историята за тази кола.") },
-            confirmButton = { TextButton(onClick = { vm.deleteCar(c.id); confirmDelete = null }) { Text("Изтрий", color = Palette.Bad) } },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Отказ", color = Palette.Muted) } },
-        )
-    }
-}

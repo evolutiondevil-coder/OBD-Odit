@@ -1,92 +1,19 @@
 package com.odit.obd
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.os.Looper
 import androidx.compose.ui.test.hasScrollToNodeAction
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import com.odit.obd.ui.tidy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.time.Duration
 
-/**
- * Drives the real UI in demo mode (simulated adapter + car) and stores screenshots in
- * app/build/screenshots for a visual check.
- */
-@RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(qualifiers = "w393dp-h851dp-xxhdpi")
-class AppFlowTest {
-
-    @get:Rule
-    val compose = createAndroidComposeRule<MainActivity>()
-
-    private val outDir = File("build/screenshots").apply { mkdirs() }
-
-    private fun pump(ms: Long = 100) {
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
-        compose.waitForIdle()
-        // Background work (simulated network) runs on real threads with real time.
-        Thread.sleep(5)
-    }
-
-    private fun waitForText(text: String, timeoutMs: Long = 120_000) {
-        var waited = 0L
-        while (waited < timeoutMs) {
-            if (compose.onAllNodesWithText(text.tidy(), substring = true).fetchSemanticsNodes().isNotEmpty()) return
-            pump(100)
-            waited += 100
-        }
-        shot("fail_" + text.take(12).replace(Regex("[^\\p{L}\\p{N}]"), "_"))
-        fail("Text not shown: $text")
-    }
-
-    private fun waitWhileBusy(text: String, timeoutMs: Long = 120_000) {
-        var waited = 0L
-        while (waited < timeoutMs) {
-            if (compose.onAllNodesWithText(text.tidy(), substring = true).fetchSemanticsNodes().isEmpty()) return
-            pump(100)
-            waited += 100
-        }
-        fail("Still busy: $text")
-    }
-
-    private fun shot(name: String) {
-        pump(300)
-        // captureToImage() waits for a frame callback that never comes on Robolectric; draw the window directly.
-        val view = compose.activity.window.decorView
-        val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        compose.runOnUiThread { view.draw(Canvas(bmp)) }
-        File(outDir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    }
-
-    private fun click(text: String) {
-        compose.onNodeWithText(text.tidy()).performScrollTo().performClick()
-        pump()
-    }
-
-    private fun back() {
-        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        pump()
-    }
+/** The main path: connect, codes, modules, live data, clearing, settings. */
+class AppFlowTest : UiTest() {
 
     @Test
     fun demoFlow() {
@@ -94,7 +21,7 @@ class AppFlowTest {
         waitForText("Търси адаптери")
         shot("01_connect")
 
-        click("Демо режим")
+        clickInList("Демо режим")
         waitForText("Обикновен автомобил")
         compose.onNodeWithText("Обикновен автомобил".tidy()).performScrollTo().performClick()
         pump()
@@ -102,11 +29,17 @@ class AppFlowTest {
         waitWhileBusy("Четене на данни")
         waitWhileBusy("Търсене на допълнителни данни онлайн")
         shot("02_home")
+        openDetails()
+        waitForText("Протокол")
+        shot("02_home_details")
 
         compose.onNodeWithText("Грешки на двигателя".tidy()).performScrollTo().performClick()
         waitForText("P0301")
         waitWhileBusy("Четене на грешките")
         shot("03_dtc")
+        compose.onAllNodesWithText("Какво да направя".tidy())[0].performScrollTo().performClick()
+        waitForText("Може ли да се кара")
+        shot("03_dtc_help")
         back()
 
         compose.onNodeWithText("Всички модули".tidy()).performScrollTo().performClick()
@@ -116,11 +49,11 @@ class AppFlowTest {
         shot("04_modules")
         back()
 
-        compose.onNodeWithText("Данни на живо".tidy()).performScrollTo().performClick()
+        tab("LIVE")
         waitForText("об/мин")
-        pump(2_000)
+        pump(3_000)
         shot("05_live")
-        back()
+        tab("CAR")
 
         compose.onNodeWithText("Готовност".tidy()).performScrollTo().performClick()
         waitForText("Неготови монитори")
@@ -158,7 +91,7 @@ class AppFlowTest {
     @Test
     fun themesAndWhatsNew() {
         answerIntro(false)
-        clickInList("Настройки и информация")
+        tab("MORE")
         waitForText("Нощно синьо")
         waitForText("Версия " + com.odit.obd.ui.Changelog.releases.first().version)
         shot("30_settings_night")
@@ -169,167 +102,11 @@ class AppFlowTest {
         assertEquals(0xFF000000.toInt(), com.odit.obd.ui.Palette.Background.value.shr(32).toInt())
         click("Всички версии")
         waitForText("Нов дизайн")
-        compose.onNodeWithText("Ако нещо не се разпознае").performScrollTo()
+        compose.onNodeWithText("Какво не може").performScrollTo()
         shot("34_settings_about")
         back()
         waitForText("Търси адаптери")
         shot("32_connect_black")
-    }
-
-    @Test
-    fun garageCarGetsATitle() {
-        answerIntro(false)
-        // The view model's application, not the activity's: under Robolectric the view model factory can
-        // keep the Application of an earlier test, with its own files folder.
-        val dir = File(compose.activity.vm.getApplication<android.app.Application>().filesDir, "garage")
-        com.odit.obd.garage.Garage(dir).save(com.odit.obd.garage.CarRecord("vin-WVWZZZ1JZ2W123456", "WVWZZZ1JZ2W123456", null, "AA:BB"))
-        // The app's own start-up read of the garage may finish after this one: read until the car is there.
-        repeat(50) {
-            if (compose.activity.vm.garageCars.isEmpty()) {
-                compose.runOnUiThread { compose.activity.vm.refreshGarage() }
-                pump(100)
-            }
-        }
-        clickInList("Гараж (1)")
-        waitForText("Volkswagen")
-        compose.onNodeWithText("WVWZZZ1JZ2W123456").performClick()
-        pump()
-        click("Редактирай")
-        waitForText("Заглавие (по желание)")
-        compose.onAllNodes(hasSetTextAction())[0].performTextInput("Колата на татко")
-        pump()
-        click("Запази")
-        waitForText("Колата на татко")
-        shot("33_garage_title")
-        assertEquals("Колата на татко", com.odit.obd.garage.Garage(dir).all().single().title)
-    }
-
-    @Test
-    fun serviceReminder() {
-        startDemo("Обикновен автомобил", online = false)
-        click("Обслужване")
-        waitForText("Напомнянето не е настроено")
-        waitForText("Колата не съобщава километража, но брои изминатото")
-        shot("20_service_empty")
-
-        click("Въведи пробега")
-        compose.onNode(hasSetTextAction()).performTextInput("123456")
-        pump()
-        click("Запази")
-        waitForText("въведен")
-
-        click("Въведи от таблото")
-        compose.onAllNodes(hasSetTextAction())[0].performTextInput("30")
-        pump()
-        click("Запази")
-        waitForText("След 30 дни")
-        waitForText("Следва съобщението на таблото")
-        shot("21_service_due")
-
-        click("Обслужването е направено")
-        waitForText("Пробег при обслужването")
-        click("Запомни")
-        waitForText(com.odit.obd.ui.km(123_456) + ", ")
-        waitForText("След " + com.odit.obd.ui.km(15_000))
-        shot("22_service_done")
-        back()
-        waitForText("Грешки на двигателя")
-    }
-
-    /** The first-run "Онлайн помощ" question (shown only while it has not been answered). */
-    private fun answerIntro(enable: Boolean) {
-        waitForText("Търси адаптери")
-        pump(300)
-        val button = if (enable) "Включи" else "Не, без интернет"
-        if (compose.onAllNodesWithText(button.tidy()).fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNodeWithText(button.tidy()).performClick()
-            pump()
-        }
-    }
-
-    /** Starts a demo car from the scenario dialog. */
-    private fun startDemo(title: String, online: Boolean = true) {
-        answerIntro(online)
-        click("Демо режим")
-        waitForText(title)
-        if (!online) {
-            compose.onNodeWithText("Симулирай интернет (онлайн помощ)".tidy()).performClick()
-            pump()
-        }
-        compose.onNodeWithText(title.tidy()).performScrollTo().performClick()
-        pump()
-        waitForText("Грешки на двигателя")
-        waitWhileBusy("Свързване")
-        waitWhileBusy("Четене на данни")
-        waitWhileBusy("Търсене на допълнителни данни онлайн")
-    }
-
-    @Test
-    fun vinFoundOnlyAfterModuleScan() {
-        startDemo("VIN само в друг модул")
-        waitForText("не е намерен")
-        shot("10_vin_missing")
-        compose.onNodeWithText("Всички модули".tidy()).performScrollTo().performClick()
-        click("Бързо")
-        waitForText("Намерени модули")
-        back()
-        waitForText("WVWZZZ1KZ8W123456")
-        waitForText("UDS 22 F190")
-        shot("11_vin_from_module")
-    }
-
-    @Test
-    fun conflictingVinsAreShown() {
-        startDemo("Различни VIN в модулите")
-        compose.onNodeWithText("Всички модули".tidy()).performScrollTo().performClick()
-        click("Бързо")
-        waitForText("Намерени модули")
-        back()
-        waitForText("Различни VIN в модулите")
-        shot("12_vin_conflict")
-    }
-
-    @Test
-    fun unknownMakeOfflineShowsCountry() {
-        startDemo("Непозната марка", online = false)
-        waitForText("Беларус")
-        repeat(400) { pump(10) } // give a (wrong) online answer time to appear
-        assertTrue(compose.onAllNodesWithText("онлайн", substring = true).fetchSemanticsNodes().isEmpty())
-        shot("13_unknown_wmi_offline")
-    }
-
-    @Test
-    fun unknownMakeOnlineFillsMake() {
-        startDemo("Непозната марка", online = true)
-        waitForText("MAZ (онлайн, вероятно)")
-        shot("14_unknown_wmi_online")
-    }
-
-    @Test
-    fun kLineVinViaKwp() {
-        startDemo("Стара кола (K-line)", online = false)
-        waitForText("VF1BB0A0526123456")
-        waitForText("KWP 1A 90")
-        waitForText("Renault")
-        shot("15_kline")
-    }
-
-    private fun clearFromHome() {
-        compose.onNodeWithText("Изтрий грешките".tidy()).performScrollTo().performClick()
-        waitForText("Изтриване на грешките?")
-        compose.onNodeWithText("Изтрий".tidy()).performClick()
-        pump()
-        waitWhileBusy("Изтриване")
-        waitWhileBusy("Проверка на модулите")
-        waitWhileBusy("Четене")
-    }
-
-    /** Scrolls the lazy list of the current screen to a button and taps it. */
-    private fun clickInList(text: String) {
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text.tidy()))
-        pump()
-        compose.onNodeWithText(text.tidy()).performClick()
-        pump()
     }
 
     @Test
@@ -359,81 +136,5 @@ class AppFlowTest {
         waitForText("P0301")
         assertTrue(compose.onAllNodesWithText("P0171").fetchSemanticsNodes().isEmpty())
         shot("17_fault_returned")
-    }
-
-    @Test
-    fun oldCarVinFieldAndDirectKLine() {
-        answerIntro(false)
-        click("Демо режим")
-        waitForText("Стара кола без OBD2")
-        compose.onNodeWithText("Симулирай интернет (онлайн помощ)".tidy()).performClick()
-        pump()
-        compose.onNodeWithText("Стара кола без OBD2".tidy()).performScrollTo().performClick()
-        pump()
-        waitForText("Няма връзка с автомобила", timeoutMs = 300_000)
-        // Its engine wakes up on the K-line but ignores OBD requests (like the real Scénic I).
-        waitForText("отговори на събуждането по K-line")
-        shot("18_old_car_not_found")
-
-        // The VIN field is right there; the VIN identifies the car.
-        compose.onNode(hasSetTextAction()).performTextInput("VF1JA0B0521234567")
-        pump()
-        compose.onNodeWithText("Търси".tidy()).performScrollTo().performClick()
-        pump()
-        waitForText("Scénic I (вероятно)")
-        waitForText("между 1996–2003 (по модела)")
-        shot("19_old_car_identified")
-
-        click("Директна връзка (стари коли, K-line)")
-        waitForText("Намерени модули: 3 · с грешки: 2", timeoutMs = 300_000)
-        waitForText("DTC 0120")
-        waitForText("Двигател (впръскване)")
-        shot("20_old_car_modules")
-
-        clickInList("Изтрий грешките във всички модули")
-        waitForText("Изтриване в 2 модула?")
-        compose.onNodeWithText("Изтрий".tidy()).performClick()
-        pump()
-        waitWhileBusy("Изтриване")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Грешките са изтрити (3).".tidy()))
-        waitForText("Намерени модули: 3 · с грешки: 0")
-        shot("21_old_car_cleared")
-    }
-
-    @Test
-    fun oldVwShowsWhichModulesCannotBeRead() {
-        answerIntro(false)
-        click("Демо режим")
-        waitForText("Стар VW (K-line)")
-        compose.onNodeWithText("Симулирай интернет (онлайн помощ)".tidy()).performClick()
-        pump()
-        compose.onNodeWithText("Стар VW (K-line)".tidy()).performScrollTo().performClick()
-        pump()
-        waitForText("Няма връзка с автомобила", timeoutMs = 300_000)
-
-        // The adapter check is offered right in the failure card.
-        click("Провери адаптера (около 20 с)")
-        waitWhileBusy("Проверка на адаптера", timeoutMs = 300_000)
-        waitForText("K-line изглежда реално поддържан")
-
-        compose.onNode(hasSetTextAction()).performTextInput("WVWZZZ1JZ2W123456")
-        pump()
-        compose.onNodeWithText("Търси".tidy()).performScrollTo().performClick()
-        pump()
-        waitForText("Golf IV / Bora (вероятно)")
-        shot("22_old_vw_identified")
-
-        click("Директна връзка (стари коли, K-line)")
-        // Engine and cluster (KWP2000), airbag, immobiliser and radio (KW1281).
-        waitForText("Намерени модули: 5", timeoutMs = 600_000)
-        waitForText("VAG 16684 / P0300")
-        shot("23_old_vw_modules")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("стария протокол на VW (KW1281)".tidy(), substring = true))
-        pump()
-        waitForText("стария протокол на VW (KW1281)")
-        shot("24_old_vw_kw1281")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Защо 3 модула не се четат".tidy()))
-        pump()
-        shot("25_old_vw_why")
     }
 }

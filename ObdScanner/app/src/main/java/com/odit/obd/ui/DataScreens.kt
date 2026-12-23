@@ -76,97 +76,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun LiveScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
-    val l = vm.live
-    Page(title = "Данни на живо", busy = vm.busy, snackbar = snackbar, onBack = { vm.open(Screen.HOME) }) { padding ->
-        if (l.loading) {
-            Box(Modifier.padding(padding)) { CenteredLoading("Проверка кои параметри поддържа колата…") }
-            return@Page
-        }
-        val pinned = l.pinned.mapNotNull { pid -> l.supported.firstOrNull { it.pid == pid } }
-        val others = l.supported.filter { it.pid !in l.pinned }
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 18.dp, end = 18.dp,
-                top = padding.calculateTopPadding() + 6.dp, bottom = padding.calculateBottomPadding() + 28.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            l.error?.let { err -> item(key = "error") { StatusCard(Tone.BAD, "Грешка при четенето", err) } }
-            if (pinned.isNotEmpty()) {
-                item(key = "live") {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        PulseDot(Palette.Primary, 7.dp)
-                        Hint("Обновява се непрекъснато")
-                    }
-                }
-            }
-            items(pinned.chunked(2), key = { row -> row.joinToString { it.pid.toString() } }) { row ->
-                TwoCells(
-                    { m -> LiveTile(row[0].name, row[0].unit, l.values[row[0].pid], m) { vm.togglePin(row[0].pid) } },
-                    { m -> if (row.size > 1) LiveTile(row[1].name, row[1].unit, l.values[row[1].pid], m) { vm.togglePin(row[1].pid) } else Spacer(m) },
-                )
-            }
-            if (others.isNotEmpty()) {
-                item(key = "othersTitle") {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        SectionTitle("Други параметри")
-                        Hint("Добавете с +. Колкото по-малко са показаните, толкова по-бързо се обновяват.")
-                    }
-                }
-                items(others, key = { "o" + it.pid }) { def ->
-                    InfoCard(modifier = Modifier.clip(RoundedCornerShape(24.dp)).clickable { vm.togglePin(def.pid) }, padding = 14.dp) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(def.name.tidy(), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                            Icon(Icons.Filled.AddCircleOutline, contentDescription = "Добави", tint = Palette.Primary)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** One live value: the number large, the unit small, changing smoothly. */
-@Composable
-private fun LiveTile(name: String, unit: String, value: String?, modifier: Modifier, onRemove: () -> Unit) {
-    InfoCard(modifier = modifier, padding = 16.dp) {
-        Row(verticalAlignment = Alignment.Top) {
-            Hint(name, modifier = Modifier.weight(1f))
-            Icon(
-                Icons.Filled.Close, contentDescription = "Премахни",
-                tint = Palette.Muted,
-                modifier = Modifier.size(18.dp).clip(CircleShape).clickable(onClick = onRemove),
-            )
-        }
-        // Bulgarian decimal comma: "3,50".
-        val number = value?.removeSuffix(unit)?.trim()?.replace(Regex("""(\d)\.(\d)"""), "$1,$2")
-        AnimatedContent(
-            targetState = number ?: "…",
-            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
-            label = "value",
-        ) { shown ->
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(shown, style = MaterialTheme.typography.headlineMedium, color = Palette.Text)
-                if (value != null && unit.isNotBlank() && value.endsWith(unit)) {
-                    Text(unit, style = MaterialTheme.typography.bodyMedium, color = Palette.Primary, modifier = Modifier.padding(bottom = 4.dp))
-                }
-            }
-        }
-        // Values without a known unit (texts) are shown whole.
-        if (value != null && (unit.isBlank() || !value.endsWith(unit)) && number != value) Hint(value)
-    }
-}
-
-@Composable
 fun ReadinessScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
     val st = vm.readiness
     Page(
         title = "Готовност",
         busy = vm.busy,
         snackbar = snackbar,
-        onBack = { vm.open(Screen.HOME) },
+        onBack = { vm.back() },
         actions = { IconButton(onClick = { vm.loadReadiness() }, enabled = vm.busy == null) { Icon(Icons.Filled.Refresh, "Обнови") } },
     ) { padding ->
         Column(
@@ -245,7 +161,7 @@ fun FreezeScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
         title = "Замразени данни",
         busy = vm.busy,
         snackbar = snackbar,
-        onBack = { vm.open(Screen.HOME) },
+        onBack = { vm.back() },
         actions = { IconButton(onClick = { vm.loadFreeze() }, enabled = vm.busy == null) { Icon(Icons.Filled.Refresh, "Обнови") } },
     ) { padding ->
         Column(
@@ -285,7 +201,7 @@ fun InfoScreen(vm: MainViewModel, snackbar: SnackbarHostState, onExportLog: () -
         title = "Информация",
         busy = vm.busy,
         snackbar = snackbar,
-        onBack = { vm.open(Screen.HOME) },
+        onBack = { vm.back() },
         actions = {
             IconButton(onClick = { vm.loadInfo() }, enabled = vm.busy == null && vm.vehicleReady) { Icon(Icons.Filled.Refresh, "Обнови") }
         },
@@ -388,13 +304,13 @@ fun TerminalScreen(vm: MainViewModel, snackbar: SnackbarHostState, onExportLog: 
         title = "Терминал",
         busy = vm.busy,
         snackbar = snackbar,
-        onBack = { vm.open(Screen.HOME) },
+        onBack = { vm.back() },
         actions = {
             IconButton(onClick = onExportLog) { Icon(Icons.Filled.Share, "Експорт на лога") }
             IconButton(onClick = { vm.log.clear() }) { Icon(Icons.Filled.Delete, "Изчисти") }
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 14.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 14.dp)) {
             Hint("За напреднали: командите отиват направо към адаптера. Тук се вижда и цялата комуникация.")
             Spacer(Modifier.height(8.dp))
             SelectionContainer(Modifier.weight(1f)) {
@@ -408,9 +324,9 @@ fun TerminalScreen(vm: MainViewModel, snackbar: SnackbarHostState, onExportLog: 
                 ) {
                     items(lines) { line ->
                         val color = when {
-                            "→" in line -> Palette.Primary
-                            "←" in line -> Palette.Text
-                            else -> Palette.Muted
+                            "→" in line -> NightColors.primary
+                            "←" in line -> NightColors.text
+                            else -> NightColors.muted
                         }
                         Text(line, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = color)
                     }

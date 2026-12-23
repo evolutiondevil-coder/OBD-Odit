@@ -40,7 +40,7 @@ fun OnlineIntroDialog(vm: MainViewModel) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(onlineExplanation(vm.onlineSends).tidy(), style = MaterialTheme.typography.bodyMedium)
-                Hint("Можете да го промените по всяко време от „Информация“.")
+                Hint("Можете да го промените по всяко време от „Още“.")
             }
         },
         confirmButton = { TextButton(onClick = { vm.setOnline(true) }) { Text("Включи", color = Palette.Primary) } },

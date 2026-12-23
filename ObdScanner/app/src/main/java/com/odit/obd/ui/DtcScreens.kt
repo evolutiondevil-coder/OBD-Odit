@@ -1,15 +1,15 @@
 package com.odit.obd.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +27,8 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.TipsAndUpdates
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
@@ -48,7 +50,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import com.odit.obd.obd.Dtc
+import com.odit.obd.obd.DtcAdvisor
+import com.odit.obd.obd.DtcKind
+import com.odit.obd.obd.Severity
 import com.odit.obd.obd.EcuDtc
 import com.odit.obd.obd.ObdSession
 import com.odit.obd.uds.FoundModule
@@ -56,17 +63,18 @@ import com.odit.obd.uds.FoundModule
 private val listPadding = 18.dp
 
 @Composable
-fun DtcScreen(vm: MainViewModel, snackbar: SnackbarHostState, onShare: (String) -> Unit, onSearch: (String) -> Unit) {
+fun DtcScreen(vm: MainViewModel, snackbar: SnackbarHostState, actions: AppActions) {
+    val onSearch = actions.search
     var confirmClear by remember { mutableStateOf(false) }
     val d = vm.dtc
     Page(
         title = "Грешки на двигателя",
         busy = vm.busy,
         snackbar = snackbar,
-        onBack = { vm.open(Screen.HOME) },
+        onBack = { vm.back() },
         actions = {
             IconButton(onClick = { vm.readDtcs() }, enabled = vm.busy == null) { Icon(Icons.Filled.Refresh, "Прочети отново") }
-            IconButton(onClick = { onShare(vm.buildReport()) }, enabled = d.loaded) { Icon(Icons.Filled.Share, "Сподели") }
+            ShareAction(vm, actions, enabled = d.loaded)
         },
     ) { padding ->
         if (d.loading && !d.loaded) {
@@ -83,6 +91,11 @@ fun DtcScreen(vm: MainViewModel, snackbar: SnackbarHostState, onShare: (String) 
         ) {
             vm.clearNotice?.let { n -> item(key = "notice") { ClearNoticeCard(n) } }
             d.error?.let { err -> item(key = "error") { StatusCard(Tone.BAD, "Грешка при четенето", err) } }
+            if (!d.loaded && !d.loading) {
+                item(key = "read") {
+                    PrimaryButton("Прочети грешките", onClick = { vm.readDtcs() }, enabled = vm.busy == null, icon = Icons.Filled.Refresh, modifier = Modifier.fillMaxWidth())
+                }
+            }
             if (d.loaded && d.total == 0) {
                 item(key = "none") {
                     BigState(
@@ -152,7 +165,7 @@ private fun LazyListScope.dtcSection(
             Hint(hint)
         }
     }
-    itemsIndexed(list, key = { _, it -> title + it.ecu + it.dtc.code }) { i, e ->
+    itemsIndexed(list.sortedByDescending { DtcAdvisor.severityOf(it.dtc) }, key = { _, it -> title + it.ecu + it.dtc.code }) { i, e ->
         AppearIn(i) {
             DtcCard(e.dtc, ObdSession.ecuName(e.ecu), onSearch, vm.vehicle.shortName.ifBlank { null }, returned = e.dtc.code in vm.dtc.returned)
         }
@@ -169,38 +182,79 @@ fun ClearNoticeCard(n: ClearNotice) {
     StatusCard(if (n.ok) Tone.OK else Tone.WARN, n.title, n.detail)
 }
 
+/** What to do about a code: unfolds the general guidance for its group, and searches the web. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DtcHelp(dtc: Dtc, onSearch: () -> Unit) {
+    val advice = remember(dtc.code) { DtcAdvisor.adviceFor(dtc) }
+    var open by remember(dtc.code) { mutableStateOf(false) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (advice != null) {
+            LinkButton(
+                if (open) "Скрий насоките" else "Какво да направя",
+                onClick = { open = !open },
+                icon = if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.TipsAndUpdates,
+            )
+        }
+        LinkButton("Търси онлайн", onClick = onSearch, icon = Icons.Filled.Search, color = if (advice == null) Palette.Primary else Palette.Muted)
+    }
+    AnimatedVisibility(open && advice != null) {
+        val a = advice ?: return@AnimatedVisibility
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh.copy(alpha = 0.5f)).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Може ли да се кара", style = MaterialTheme.typography.labelMedium, color = severityColor(a.severity))
+            Text(a.drive.tidy(), style = MaterialTheme.typography.bodyMedium)
+            Text("Чести причини", style = MaterialTheme.typography.labelMedium, color = Palette.Muted)
+            for (c in a.causes) Bullet(c, severityColor(a.severity))
+            Text("Какво да проверите първо", style = MaterialTheme.typography.labelMedium, color = Palette.Muted)
+            for (c in a.checks) Bullet(c, Palette.Primary)
+            Hint("Обща насока за тази група кодове, а не диагноза на вашата кола.")
+        }
+    }
+}
+
 /** One trouble code: the code in its colour, what kind it is, what it means, and a web search. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DtcCard(dtc: Dtc, source: String?, onSearch: (String) -> Unit, make: String?, returned: Boolean = false) {
     val color = kindColor(dtc.kind)
     InfoCard(padding = 0.dp) {
-        Row(Modifier.height(IntrinsicSize.Min)) {
-            Box(Modifier.width(5.dp).fillMaxHeight().background(color.copy(alpha = 0.85f)))
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    dtc.displayCode.tidy(),
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp,
-                    color = color,
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Chip(dtc.kind.title, color)
-                    source?.let { Chip(it, Palette.Muted, dot = false) }
-                    if (returned) Chip("Върна се веднага след изтриването", Palette.Warn)
+        // The stripe is drawn, not laid out: measuring the card twice for its height cut the last row off.
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .drawBehind { drawRect(color.copy(alpha = 0.85f), size = Size(5.dp.toPx(), size.height)) }
+                .padding(start = 21.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                dtc.displayCode.tidy(),
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 22.sp,
+                color = color,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Chip(dtc.kind.title, color)
+                if (dtc.kind != DtcKind.HISTORY) {
+                    DtcAdvisor.severityOf(dtc).takeIf { it != Severity.UNKNOWN }?.let { Chip(it.title, severityColor(it)) }
                 }
-                Text(dtc.description.tidy(), style = MaterialTheme.typography.bodyLarge)
-                dtc.ftbDescription?.let { Hint("Вид на повредата: $it") }
-                dtc.descriptionSource?.let { Hint("Описание $it") }
-                LinkButton("Търси в интернет", onClick = { onSearch(listOfNotNull(dtc.searchTerm, make).joinToString(" ")) }, icon = Icons.Filled.Search)
+                source?.let { Chip(it, Palette.Muted, dot = false) }
+                if (returned) Chip("Върна се веднага след изтриването", Palette.Warn)
             }
+            Text(dtc.description.tidy(), style = MaterialTheme.typography.bodyLarge)
+            dtc.ftbDescription?.let { Hint("Вид на повредата: $it") }
+            dtc.descriptionSource?.let { Hint("Описание $it") }
+            DtcHelp(dtc, onSearch = { onSearch(listOfNotNull(dtc.searchTerm, make).joinToString(" ")) })
         }
     }
 }
 
 @Composable
-fun ModulesScreen(vm: MainViewModel, snackbar: SnackbarHostState, onShare: (String) -> Unit, onSearch: (String) -> Unit) {
+fun ModulesScreen(vm: MainViewModel, snackbar: SnackbarHostState, actions: AppActions) {
+    val onSearch = actions.search
     var confirm by remember { mutableStateOf<List<FoundModule>?>(null) }
     val m = vm.modules
     val isCan = vm.protocol?.isCan == true
@@ -208,11 +262,9 @@ fun ModulesScreen(vm: MainViewModel, snackbar: SnackbarHostState, onShare: (Stri
         title = "Всички модули",
         busy = if (m.scanning) null else vm.busy,
         snackbar = snackbar,
-        onBack = { vm.stopModuleScan(); vm.open(Screen.HOME) },
+        onBack = { vm.back() },
         actions = {
-            IconButton(onClick = { onShare(vm.buildReport()) }, enabled = m.modules.isNotEmpty() && !m.scanning) {
-                Icon(Icons.Filled.Share, "Сподели")
-            }
+            ShareAction(vm, actions, enabled = m.modules.isNotEmpty() && !m.scanning)
         },
     ) { padding ->
         LazyColumn(
@@ -232,7 +284,7 @@ fun ModulesScreen(vm: MainViewModel, snackbar: SnackbarHostState, onShare: (Stri
                 item(key = "count") {
                     val withCodes = m.modules.count { it.dtcs.isNotEmpty() }
                     Text(
-                        "Намерени модули: ${m.modules.size} · с грешки: $withCodes",
+                        "Намерени модули: ${m.modules.size} · с грешки: $withCodes".tidy(),
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(top = 4.dp),
                     )
@@ -457,7 +509,7 @@ private fun ModuleCard(
             Text(dtc.description.tidy(), style = MaterialTheme.typography.bodyMedium)
             dtc.ftbDescription?.let { Hint("Вид на повредата: $it") }
             dtc.descriptionSource?.let { Hint("Описание $it") }
-            LinkButton("Търси в интернет", onClick = { onSearch(listOfNotNull(dtc.searchTerm, make).joinToString(" ")) }, icon = Icons.Filled.Search)
+            DtcHelp(dtc, onSearch = { onSearch(listOfNotNull(dtc.searchTerm, make).joinToString(" ")) })
         }
         if (m.dtcs.isNotEmpty()) {
             SecondaryButton(

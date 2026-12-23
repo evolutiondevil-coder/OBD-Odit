@@ -36,6 +36,8 @@ class SimulatedElm(
     private val answerCount: Boolean = true,
     /** The car answers several live values asked in one request. */
     private val jointRequests: Boolean = true,
+    /** Time a request to the car takes (the demo; tests do not wait). */
+    private val latencyMs: Long = 0,
 ) : ObdTransport {
 
     /** Requests to the car so far (for tests). */
@@ -47,13 +49,14 @@ class SimulatedElm(
         cloneQuirks: Boolean = false,
         timeScale: Double = 1.0,
         clock: () -> Long = System::currentTimeMillis,
+        latencyMs: Long = 0,
     ) : this(
         when (scenario) {
             DemoScenario.KLINE -> '5'
             DemoScenario.OLD_RENAULT, DemoScenario.OLD_VW -> 'X' // no OBD2 protocol at all
             else -> '6'
         },
-        20, scenario, cloneQuirks, timeScale, clock,
+        20, scenario, cloneQuirks, timeScale, clock, latencyMs = latencyMs,
     )
 
     override val description = "Демо режим (симулатор)"
@@ -179,6 +182,28 @@ class SimulatedElm(
     private var pendingDelayMs = 0L
 
     private fun now() = clock()
+
+    private var voltagePolls = 0
+    private var lastVoltage = 0L
+
+    /** The "driver" has the engine off for the first seconds of the battery test. */
+    private fun engineOff() = voltagePolls in 1..ENGINE_START + 6 && now() - lastVoltage < 1_000
+
+    /** The engine runs; asked continuously (the battery test), it is off at first and started after a few seconds. */
+    private fun voltage(): String {
+        val t = now()
+        voltagePolls = if (t - lastVoltage < 1_000) voltagePolls + 1 else 0
+        lastVoltage = t
+        val cranking = listOf(11.4, 10.6, 10.2, 10.3, 10.5, 10.9, 11.8)
+        val i = voltagePolls - ENGINE_START
+        val v = when {
+            voltagePolls == 0 -> 14.1
+            i < 0 -> if (voltagePolls % 5 == 3) 12.5 else 12.6
+            i < cranking.size -> cranking[i]
+            else -> if (voltagePolls % 4 == 1) 14.3 else 14.2
+        }
+        return "%.1fV".format(java.util.Locale.US, v)
+    }
 
     /** The link ends; the unit keeps its session for P3max (5 s) after the last keep-alive. */
     private fun dropLink() {
@@ -313,7 +338,7 @@ class SimulatedElm(
             if (echo) out.append(cmd).append('\r')
             val lines = handle(cmd.trim())
             // A real adapter needs time to try to wake a K-line unit up before it gives up.
-            val wait = (pendingDelayMs * timeScale).toLong()
+            val wait = (pendingDelayMs * timeScale).toLong() + if (cmd.trim().startsWith("AT", ignoreCase = true)) latencyMs / 3 else latencyMs
             pendingDelayMs = 0
             if (wait > 0) delay(wait)
             for (line in lines) out.append(line).append('\r')
@@ -360,7 +385,7 @@ class SimulatedElm(
         c == "S1" -> { spaces = true; listOf("OK") }
         c == "H0" -> { headers = false; listOf("OK") }
         c == "H1" -> { headers = true; listOf("OK") }
-        c == "RV" -> listOf("12.6V")
+        c == "RV" -> listOf(voltage())
         c == "DPN" -> listOf(if (selected == '0') "A$carProtocol" else "$selected")
         c == "@1" -> listOf("OBDII to RS232 Interpreter")
         c == "KW0" -> { keyWordCheck = false; listOf("OK") }
@@ -566,7 +591,7 @@ class SimulatedElm(
             0x06 -> intArrayOf(0x82)
             0x07 -> intArrayOf(0x86)
             0x0B -> intArrayOf(33)
-            0x0C -> intArrayOf(rpm shr 8, rpm and 0xFF)
+            0x0C -> if (engineOff()) intArrayOf(0, 0) else intArrayOf(rpm shr 8, rpm and 0xFF)
             0x0D -> intArrayOf(0)
             0x0E -> intArrayOf(0x90)
             0x0F -> intArrayOf(65)
@@ -733,5 +758,10 @@ class SimulatedElm(
         val lines = mutableListOf("%03X".format(payload.size))
         lines += frames.mapIndexed { i, f -> "${i % 16}:$sep" + hex(if (i == 0) f.drop(2) else f.drop(1)) }
         return lines
+    }
+
+    private companion object {
+        /** Voltage readings before the demo engine is started. */
+        const val ENGINE_START = 24
     }
 }

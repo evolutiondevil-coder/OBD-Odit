@@ -7,8 +7,9 @@ class PidDef(
     val pid: Int,
     val name: String,
     val unit: String,
+    /** Length of the value in the car's answer. */
     val bytes: Int,
-    private val decimals: Int = 0,
+    val decimals: Int = 0,
     private val formula: (IntArray) -> Double?,
 ) {
     fun decode(data: IntArray): Double? = if (data.size < bytes) null else formula(data)
@@ -20,6 +21,12 @@ class PidDef(
     }
 
     fun formatRaw(data: IntArray): String = format(decode(data))
+
+    /** The number alone, the Bulgarian way: "1 234", "3,50" (thousands with a space that does not break). */
+    fun number(value: Double): String {
+        val v = if (value == 0.0) 0.0 else value // no "-0"
+        return "%,.${decimals}f".format(Locale.US, v).replace(',', '\u00A0').replace('.', ',').let { if (it.trimStart('-').all { c -> c == '0' || c == ',' }) it.removePrefix("-") else it }
+    }
 }
 
 object Pids {

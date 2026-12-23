@@ -21,14 +21,15 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FactCheck
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.ShowChart
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,25 +52,28 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.odit.obd.check.Battery
+import com.odit.obd.check.BatteryLevel
+import com.odit.obd.garage.DueDate
+import com.odit.obd.garage.ServiceLevel
+import com.odit.obd.obd.Readiness
+import com.odit.obd.garage.daysLeftText
 
 @Composable
-fun HomeScreen(vm: MainViewModel, snackbar: SnackbarHostState, onExportLog: () -> Unit) {
+fun HomeScreen(vm: MainViewModel, snackbar: SnackbarHostState, actions: AppActions) {
     var confirmClear by remember { mutableStateOf(false) }
     var confirmExit by remember { mutableStateOf(false) }
     var editVin by remember { mutableStateOf(false) }
     var editCar by remember { mutableStateOf(false) }
 
     Page(
-        title = if (vm.demo) "Автомобил (демо)" else "Автомобил",
+        title = if (vm.demo) "Кола (демо)" else "Кола",
         busy = vm.busy,
         snackbar = snackbar,
         onBack = null,
         actions = {
-            IconButton(onClick = { vm.refreshOverview() }, enabled = vm.vehicleReady) {
+            IconButton(onClick = { vm.refreshOverview() }, enabled = vm.vehicleReady && vm.busy == null) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Обнови")
-            }
-            IconButton(onClick = { vm.open(Screen.SETTINGS) }) {
-                Icon(Icons.Filled.Settings, contentDescription = "Настройки")
             }
             IconButton(onClick = { confirmExit = true }) {
                 Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Прекъсни връзката")
@@ -87,11 +92,17 @@ fun HomeScreen(vm: MainViewModel, snackbar: SnackbarHostState, onExportLog: () -
             VinConflictCard(vm.overview.vinReport, vm.modules.modules)
 
             AnimatedVisibility(vm.vehicleError != null) {
-                vm.vehicleError?.let { err -> NoCarCard(vm, err, onExportLog) }
+                vm.vehicleError?.let { err -> NoCarCard(vm, err, actions.exportLog) }
             }
 
-            SectionTitle("Диагностика")
             val ready = vm.vehicleReady
+            if (ready) CheckCard(vm)
+            vm.car?.deadlines?.due()?.takeIf { it.isNotEmpty() }?.let { due -> DueCard(due) {
+                val id = vm.car?.id
+                if (id != null && vm.garageCars.any { it.id == id }) vm.openCar(id) else vm.open(Screen.GARAGE)
+            } }
+
+            SectionTitle("Диагностика")
             TwoCells(
                 { Tile("Грешки на двигателя", "Четене по OBD2", Icons.Filled.ErrorOutline, Palette.Bad, ready, it) { vm.open(Screen.DTC) } },
                 { Tile("Всички модули", "ABS, въздушни възглавници, табло…", Icons.Filled.Memory, Palette.Info, vm.adapterReady, it) { vm.open(Screen.MODULES) } },
@@ -102,16 +113,11 @@ fun HomeScreen(vm: MainViewModel, snackbar: SnackbarHostState, onExportLog: () -
                         if (ready) confirmClear = true else vm.open(Screen.DTC)
                     }
                 },
-                { Tile("Данни на живо", "Обороти, температура…", Icons.Filled.ShowChart, Palette.Primary, ready, it) { vm.open(Screen.LIVE) } },
+                { Tile("Акумулатор", "Тест при палене", Icons.Filled.BatteryChargingFull, Palette.Primary, vm.adapterReady, it) { vm.open(Screen.BATTERY) } },
             )
-            SectionTitle("Още")
             TwoCells(
                 { Tile("Готовност", "Монитори преди ГТП", Icons.Filled.FactCheck, Palette.Ok, ready, it) { vm.open(Screen.READINESS) } },
                 { Tile("Замразени данни", "Стойностите при грешката", Icons.Filled.AcUnit, Palette.Info, ready, it) { vm.open(Screen.FREEZE) } },
-            )
-            TwoCells(
-                { Tile("Информация", "VIN, адаптер, настройки", Icons.Filled.Info, Palette.Accent, true, it) { vm.open(Screen.INFO) } },
-                { Tile("Терминал", "Команди към адаптера", Icons.Filled.Terminal, Palette.Muted, true, it) { vm.open(Screen.TERMINAL) } },
             )
 
             SectionTitle("Поддръжка")
@@ -152,6 +158,47 @@ fun HomeScreen(vm: MainViewModel, snackbar: SnackbarHostState, onExportLog: () -
             confirmButton = { TextButton(onClick = { confirmExit = false; vm.disconnect() }) { Text("Прекъсни", color = Palette.Bad) } },
             dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Отказ", color = Palette.Muted) } },
         )
+    }
+}
+
+/** The full check: one large button, and after it the verdict. */
+@Composable
+private fun CheckCard(vm: MainViewModel) {
+    val c = vm.check
+    val r = c.result
+    val color = r?.verdict?.tone()?.color ?: Palette.Primary
+    InfoCard(
+        modifier = Modifier.clip(RoundedCornerShape(24.dp)).clickable { vm.open(Screen.CHECK) },
+        color = color.copy(alpha = 0.10f),
+        border = color.copy(alpha = 0.38f),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            GlowIcon(r?.verdict?.icon() ?: Icons.Filled.HealthAndSafety, color, size = 52.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text((r?.verdict?.title ?: "Пълна проверка").tidy(), style = MaterialTheme.typography.titleLarge, color = if (r != null) color else Palette.Text)
+                Text((r?.summary ?: "Акумулатор, двигател, готовност и всички модули наведнъж.").tidy(), style = MaterialTheme.typography.bodyMedium, color = Palette.Muted)
+            }
+        }
+        if (c.running) {
+            FlowBar(c.progress, Modifier.fillMaxWidth())
+        } else if (r == null) {
+            PrimaryButton("Провери колата", onClick = { vm.open(Screen.CHECK); vm.runCheck() }, enabled = vm.busy == null, icon = Icons.Filled.PlayArrow, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** Dates that are near or past. */
+@Composable
+fun DueCard(due: List<DueDate>, onClick: () -> Unit) {
+    val late = due.any { it.level == ServiceLevel.OVERDUE }
+    StatusCard(
+        if (late) Tone.BAD else Tone.WARN,
+        if (due.size == 1) due[0].kind.title else "Наближаващи срокове",
+        if (due.size == 1) "${daysLeftText(due[0].daysLeft).replaceFirstChar { it.uppercase() }} (${day(due[0].date)})" else null,
+        icon = Icons.Filled.Event,
+        modifier = Modifier.clip(RoundedCornerShape(24.dp)).clickable(onClick = onClick),
+    ) {
+        if (due.size > 1) for (d in due) Text("${d.kind.title}: ${daysLeftText(d.daysLeft)}".tidy(), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -224,14 +271,15 @@ fun ClearDialog(title: String = "Изтриване на грешките?", onC
 @Composable
 private fun VehicleCard(vm: MainViewModel, onEditVin: () -> Unit, onEditCar: () -> Unit) {
     val o = vm.overview
+    var details by rememberSaveable { mutableStateOf(false) }
     InfoCard(color = Palette.SurfaceHigh.copy(alpha = 0.75f), border = Palette.Primary.copy(alpha = 0.25f)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             GlowIcon(Icons.Filled.DirectionsCar, Palette.Accent, size = 52.dp)
             Column(Modifier.weight(1f)) {
                 val title = carTitle(vm.car, vm.vehicle) ?: if (vm.vehicleReady) "Автомобил" else "Адаптерът е свързан"
                 Text(title.tidy(), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (vm.car?.title != null) vehicleTitle(vm.vehicle)?.let { Hint(it) }
-                Hint(if (vm.demo) "Демо режим" else if (vm.vehicleReady) "Свързан" else "Колата още не отговаря")
+                for (line in vehicleSubtitle(vm)) Hint(line)
+                o.vin?.let { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = Palette.Muted) }
             }
             if (vm.car != null) {
                 IconButton(onClick = onEditCar) { Icon(Icons.Filled.Edit, contentDescription = "Поправи данните", tint = Palette.Muted) }
@@ -239,50 +287,72 @@ private fun VehicleCard(vm: MainViewModel, onEditVin: () -> Unit, onEditCar: () 
         }
 
         // The two things one wants to see at once: the engine lamp and the battery.
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            o.readiness?.let { r ->
-                MiniStat(
-                    if (r.milOn) "Лампата на двигателя свети" else "Лампата на двигателя не свети",
-                    if (r.milOn) errorsText(r.dtcCount) else "Няма запаметени грешки",
-                    if (r.milOn) Palette.Bad else Palette.Ok,
-                    pulse = r.milOn,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            o.voltage?.let { v ->
-                val color = when {
-                    v < 11.8 -> Palette.Bad
-                    v < 12.2 -> Palette.Warn
-                    else -> Palette.Ok
-                }
-                MiniStat("Акумулатор", volts(v), color, icon = Icons.Filled.BatteryChargingFull, modifier = Modifier.weight(1f))
-            }
+        val r = o.readiness
+        val v = o.voltage
+        when {
+            r != null && v != null -> TwoCells({ LampStat(r, it) }, { VoltageStat(v, it) })
+            r != null -> LampStat(r, Modifier.fillMaxWidth())
+            v != null -> VoltageStat(v, Modifier.fillMaxWidth())
         }
 
         OnlineBusyNote(vm)
-        VehicleRows(vm.vehicle)
-        if (o.vin != null) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Hint("VIN")
-                Text(
-                    o.vin,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Palette.Background.copy(alpha = 0.6f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-                vinOrigin(o, vm.modules.modules)?.let { Hint(it) }
-            }
-        } else if (vm.vehicleReady && vm.busy == null) {
+        if (o.vin == null && vm.vehicleReady && vm.busy == null) {
             KeyValue("VIN", "не е намерен")
             VinInlineEntry(vm, "Колата не съобщи VIN. Въведете го, за да се разпознае — има го на стикер в рамката на вратата и в талона:")
         }
-        if (vm.busy == null && o.vin != null && o.vinManual) LinkButton("Промени VIN", onClick = onEditVin)
-        vm.protocol?.let { KeyValue("Протокол", it.title) }
-        KeyValue("Адаптер", listOf(vm.adapterVersion, vm.linkDescription).filter { it.isNotBlank() }.joinToString(" · "))
+        CardDivider()
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { details = !details }.padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Данни за колата", style = MaterialTheme.typography.labelLarge, color = Palette.Muted, modifier = Modifier.weight(1f))
+            Icon(
+                if (details) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (details) "Скрий" else "Покажи", tint = Palette.Muted,
+            )
+        }
+        if (details) {
+            VehicleRows(vm.vehicle)
+            o.vin?.let { KeyValue("VIN", it) }
+            vinOrigin(o, vm.modules.modules)?.let { KeyValue("Източник на VIN", it) }
+            if (vm.busy == null && o.vin != null && o.vinManual) LinkButton("Промени VIN", onClick = onEditVin)
+            vm.protocol?.let { KeyValue("Протокол", it.title) }
+            KeyValue("Адаптер", listOf(vm.adapterVersion, vm.linkDescription).filter { it.isNotBlank() }.joinToString(" · "))
+        }
     }
+}
+
+/** Under the title: the model, then year and engine — or the state of the connection. */
+private fun vehicleSubtitle(vm: MainViewModel): List<String> {
+    if (!vm.vehicleReady && vm.overview.vin == null) return listOf(if (vm.conn is ConnState.Reconnecting) "Връзката се възстановява…" else "Колата още не отговаря")
+    val v = vm.vehicle
+    val name = if (vm.car?.title != null) vehicleTitle(v) else null
+    val model = v.model?.takeIf { it.probable }?.let { fieldText(it) }
+    val year = v.year?.value?.toString() ?: v.modelYears
+    return listOf(listOfNotNull(name, model), listOfNotNull(year, v.engine?.value))
+        .map { it.joinToString(" · ") }.filter { it.isNotBlank() }
+}
+
+@Composable
+private fun LampStat(r: Readiness, modifier: Modifier) {
+    MiniStat(
+        if (r.milOn) "Лампата на двигателя свети" else "Лампата на двигателя не свети",
+        if (r.milOn) errorsText(r.dtcCount) else "Без грешки",
+        if (r.milOn) Palette.Bad else Palette.Ok,
+        pulse = r.milOn, modifier = modifier,
+    )
+}
+
+@Composable
+private fun VoltageStat(volts: Double, modifier: Modifier) {
+    val state = Battery.judge(volts, null)
+    val text = when {
+        volts >= Battery.CHARGING_FROM && state.level == BatteryLevel.GOOD -> "Зарежда се"
+        volts >= Battery.CHARGING_FROM -> "Зареждане"
+        state.level == BatteryLevel.GOOD -> "Акумулатор"
+        else -> "Акумулаторът е слаб"
+    }
+    MiniStat(text, volts(volts), state.level.tone().color, icon = Icons.Filled.BatteryChargingFull, modifier = modifier)
 }
 
 /** A small framed figure: label, value, colour. */

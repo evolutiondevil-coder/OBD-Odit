@@ -17,6 +17,9 @@ data class ScanRecord(val time: Long, val kind: String, val codes: List<String>,
         const val MODULES = "modules"
         const val CLEAR = "clear"
         const val SERVICE = "service"
+
+        /** A full check: codes found, with voltage and number of modules in the note. */
+        const val CHECK = "check"
     }
 }
 
@@ -49,7 +52,13 @@ data class CarRecord(
     val title: String? = null,
     /** Service reminder kept by the app. */
     val service: ServicePlan = ServicePlan(),
+    /** Inspection, insurance, vignette... */
+    val deadlines: Deadlines = Deadlines(),
 ) {
+    /** The last full check before [time] (to compare a new one with). */
+    fun lastCheck(before: Long = Long.MAX_VALUE): ScanRecord? =
+        history.lastOrNull { it.kind == ScanRecord.CHECK && it.time < before }
+
     companion object {
         fun idForVin(vin: String) = "vin-$vin"
         fun idForAdapter(address: String) = "adapter-" + address.replace(":", "")
@@ -62,22 +71,36 @@ data class CarRecord(
  */
 class Garage(private val dir: File) {
 
+    /** The cars as last read or saved, by id; null until first needed. */
+    private var cache: MutableMap<String, CarRecord>? = null
+
     init {
         dir.mkdirs()
     }
 
+    private fun cars(): MutableMap<String, CarRecord> = cache ?: dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
+        .mapNotNull { f -> runCatching { fromJson(JSONObject(f.readText())) }.getOrNull() }
+        .associateByTo(LinkedHashMap()) { it.id }
+        .also { cache = it }
+
     private fun file(id: String) = File(dir, id.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
 
     @Synchronized
-    fun get(id: String): CarRecord? = file(id).takeIf { it.isFile }?.let { f -> runCatching { fromJson(JSONObject(f.readText())) }.getOrNull() }
+    fun get(id: String): CarRecord? = cars()[id]
 
     @Synchronized
-    fun all(): List<CarRecord> = dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
-        .mapNotNull { f -> runCatching { fromJson(JSONObject(f.readText())) }.getOrNull() }
-        .sortedByDescending { it.lastSeen }
+    fun all(): List<CarRecord> = cars().values.sortedByDescending { it.lastSeen }
+
+    /** Reads the files again (something else may have written them). */
+    @Synchronized
+    fun reload(): List<CarRecord> {
+        cache = null
+        return all()
+    }
 
     @Synchronized
     fun save(car: CarRecord) {
+        cars()[car.id] = car
         val f = file(car.id)
         val tmp = File(dir, f.name + ".tmp")
         tmp.writeText(toJson(car).toString())
@@ -89,6 +112,7 @@ class Garage(private val dir: File) {
 
     @Synchronized
     fun delete(id: String) {
+        cars().remove(id)
         file(id).delete()
     }
 
@@ -141,6 +165,7 @@ class Garage(private val dir: File) {
             if (c.vinManual) put("vinManual", true)
             if (c.service != ServicePlan()) put("service", ServicePlan.toJson(c.service))
             c.title?.let { put("title", it) }
+            if (c.deadlines.dates.isNotEmpty()) put("deadlines", Deadlines.toJson(c.deadlines))
         }
 
         private fun JSONObject.str(k: String): String? = if (has(k) && !isNull(k)) getString(k) else null
@@ -176,6 +201,7 @@ class Garage(private val dir: File) {
                 lastSeen = o.optLong("lastSeen"),
                 vinManual = o.optBoolean("vinManual"),
                 title = o.str("title"),
+                deadlines = o.optJSONObject("deadlines")?.let { runCatching { Deadlines.fromJson(it) }.getOrNull() } ?: Deadlines(),
                 service = o.optJSONObject("service")?.let { runCatching { ServicePlan.fromJson(it) }.getOrNull() } ?: ServicePlan(),
             )
         }

@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
 
-/** The look of the app, chosen in "Настройки". */
+/** The look of the app, chosen in "Още". */
 enum class ThemeMode(val title: String, val note: String) {
     SYSTEM("Като телефона", "Светла през деня или тъмна, както е настроен телефонът"),
     NIGHT("Нощно синьо", "Тъмносиньо, както е логото (по подразбиране)"),
@@ -219,17 +219,21 @@ fun OditTheme(mode: ThemeMode = ThemeMode.NIGHT, content: @Composable () -> Unit
 
 private const val NBSP = ' '
 
+private val RANGE = Regex("""(\d)-(\d)""")
+private val UNIT = Regex("""(\d) (V|с|мс|сек|мин|ч|%|°C|км/ч|об/мин|dBm|kPa|g/s|кПа|л/ч|бода|км|дни|ден|месеца|месец)(?![\p{L}])""")
+private val SHORT_WORD = Regex("""(?<=^|[ („\n])([вВсСиИаАуУкК]) (?=[\p{L}\p{N}„(])""")
+
 /**
  * Keeps together what must not be split at the end of a line: "K-line" (a hyphen is a break point),
- * "ISO 9141-2", and a number with its unit ("12,1 V", "15 с").
+ * "ISO 9141-2", a number with its unit ("12,1 V", "15 с"), and a one-letter word with the next one
+ * ("в 6 от тях").
  */
 fun String.tidy(): String = this
     .replace("K-line", "K‑line")
     .replace("K-линия", "K‑линия")
-    .replace(Regex("""(\d)-(\d)""")) { "${it.groupValues[1]}‑${it.groupValues[2]}" }
-    .replace(Regex("""(\d) (V|с|мс|сек|мин|ч|%|°C|км/ч|об/мин|dBm|kPa|g/s|кПа|л/ч|бода|км|дни|ден|месеца|месец)(?![\p{L}])""")) {
-        "${it.groupValues[1]}$NBSP${it.groupValues[2]}"
-    }
+    .replace(RANGE) { "${it.groupValues[1]}‑${it.groupValues[2]}" }
+    .replace(UNIT) { "${it.groupValues[1]}$NBSP${it.groupValues[2]}" }
+    .replace(SHORT_WORD) { "${it.groupValues[1]}$NBSP" }
 
 /** "12,1 V" — Bulgarian decimal comma, unit kept on the same line. */
 fun volts(v: Double): String = String.format(Locale("bg"), "%.1f", v) + NBSP + "V"

@@ -442,7 +442,7 @@ private fun PlanForm(p: ServicePlan, guide: ResetGuide, onSave: (Int, Int, Int?,
 
 /** A small choice pill. */
 @Composable
-private fun Pill(text: String, on: Boolean, onClick: () -> Unit) {
+fun Pill(text: String, on: Boolean, onClick: () -> Unit) {
     Surface(
         shape = CircleShape,
         color = if (on) Palette.Primary.copy(alpha = 0.18f) else Palette.SurfaceHigh.copy(alpha = 0.6f),

@@ -25,8 +25,6 @@ import com.odit.obd.obd.EcuDtc
 import com.odit.obd.obd.EcuIdentity
 import com.odit.obd.obd.FreezeFrame
 import com.odit.obd.obd.ObdSession
-import com.odit.obd.obd.PidDef
-import com.odit.obd.obd.Pids
 import com.odit.obd.obd.Readiness
 import com.odit.obd.obd.VehicleNotRespondingException
 import com.odit.obd.sim.DemoScenario
@@ -35,8 +33,6 @@ import com.odit.obd.vin.VinParser
 import com.odit.obd.vin.VinReader
 import com.odit.obd.vin.VinReport
 import com.odit.obd.BuildConfig
-import com.odit.obd.net.AppRelease
-import com.odit.obd.net.AppUpdater
 import com.odit.obd.uds.DiagType
 import com.odit.obd.uds.FoundModule
 import com.odit.obd.uds.KLineDirect
@@ -50,7 +46,13 @@ import com.odit.obd.data.DataPacks
 import com.odit.obd.data.PackUpdater
 import com.odit.obd.obd.DtcDatabase
 import com.odit.obd.data.PackInfo
+import com.odit.obd.check.CheckStep
+import com.odit.obd.check.HealthResult
 import com.odit.obd.garage.CarRecord
+import com.odit.obd.garage.DeadlineKind
+import com.odit.obd.garage.daysLeftText
+import com.odit.obd.remind.ReminderJob
+import com.odit.obd.report.Report
 import com.odit.obd.garage.Garage
 import com.odit.obd.garage.SavedModule
 import com.odit.obd.garage.ScanRecord
@@ -72,16 +74,17 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import com.odit.obd.uds.ModuleScanner
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Screen { CONNECT, HOME, DTC, MODULES, LIVE, READINESS, FREEZE, INFO, TERMINAL, GARAGE, SERVICE, SETTINGS }
+enum class Screen { CONNECT, HOME, CHECK, DTC, MODULES, LIVE, CHART, BATTERY, READINESS, FREEZE, INFO, TERMINAL, GARAGE, CAR, SERVICE, SETTINGS }
 
 enum class LinkMode(val title: String) { AUTO("Авто"), BLE("BLE"), CLASSIC("Класически") }
 
@@ -89,6 +92,9 @@ sealed interface ConnState {
     data object Idle : ConnState
     data class Connecting(val step: String) : ConnState
     data object Connected : ConnState
+
+    /** The link dropped and the app is getting it back by itself; what was read stays on screen. */
+    data class Reconnecting(val attempt: Int) : ConnState
     data class Failed(val message: String) : ConnState
 }
 
@@ -137,14 +143,6 @@ data class ModulesUi(
     val error: String? = null,
     /** "tx:code" of codes that came back right after clearing. */
     val returned: Set<String> = emptySet(),
-)
-
-data class LiveUi(
-    val loading: Boolean = false,
-    val supported: List<PidDef> = emptyList(),
-    val pinned: List<Int> = emptyList(),
-    val values: Map<Int, String> = emptyMap(),
-    val error: String? = null,
 )
 
 data class Loadable<T>(val loading: Boolean = false, val data: T? = null, val error: String? = null)
@@ -213,8 +211,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var modules by mutableStateOf(ModulesUi())
         private set
-    var live by mutableStateOf(LiveUi())
-        private set
     var readiness by mutableStateOf(Loadable<Readiness>())
         private set
     var freeze by mutableStateOf(Loadable<FreezeFrame>())
@@ -223,8 +219,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** Text of the operation in progress, shown as a progress bar. */
-    var busy by mutableStateOf<String?>(null)
-        private set
+    val busy: String?
+        get() = (conn as? ConnState.Reconnecting)?.let { "Връзката прекъсна. Свързвам отново (${it.attempt} от $RECONNECT_TRIES)…" } ?: work
+    private var work by mutableStateOf<String?>(null)
 
     /** One-shot message for the snackbar. */
     var message by mutableStateOf<String?>(null)
@@ -248,15 +245,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** All cars in the garage (real ones, not demo cars). */
     var garageCars by mutableStateOf<List<CarRecord>>(emptyList())
         private set
-
-    init {
-        viewModelScope.launch {
-            reloadPacks()
-            refreshGarage()
-            maybeUpdatePacks()
-            maybeCheckUpdateOnStart()
-        }
-    }
 
     private suspend fun reloadPacks() {
         data = withContext(Dispatchers.IO) { runCatching { DataPacks.load(packs) }.getOrDefault(DataPacks.EMPTY) }
@@ -314,6 +302,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Network work runs here, never in the adapter queue ([op]), so it cannot slow a scan down. */
     private val onlineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** New versions of the app. */
+    val updates = Updates(app, prefs, http, onlineScope) { message = it }
 
     /** User consent for "Онлайн помощ" (off until the user agrees). */
     var onlineEnabled by mutableStateOf(prefs.getBoolean("online", false))
@@ -384,13 +375,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun dataSources(): List<PackInfo> = data.infos
 
     private var transport: ObdTransport? = null
-    private var session: ObdSession? = null
+    private var session by mutableStateOf<ObdSession?>(null)
     private var connectJob: Job? = null
     private var opJob: Job? = null
-    private var liveJob: Job? = null
 
     val bluetoothAvailable: Boolean get() = btAdapter != null
-    val vehicleReady: Boolean get() = session?.vehicleConnected == true
+    /**
+     * The car answers. The session's own flag is not something Compose can watch; it changes only while
+     * an operation runs, so reading [work] too makes the screens look again when one ends.
+     */
+    val vehicleReady: Boolean get() = work.let { session?.vehicleConnected == true }
 
     /** The adapter is connected (even if the car did not answer standard OBD). */
     val adapterReady: Boolean get() = session != null
@@ -401,31 +395,59 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------- navigation
 
+    /** Screens opened over the current tab, to go back through. */
+    private val trail = ArrayDeque<Screen>()
+
+    /** The first tab: the car when an adapter is connected, else the connection screen. */
+    private val root: Screen get() = if (session != null || conn is ConnState.Reconnecting) Screen.HOME else Screen.CONNECT
+
     fun open(target: Screen) {
-        val needsVehicle = target !in setOf(Screen.CONNECT, Screen.HOME, Screen.TERMINAL, Screen.INFO, Screen.GARAGE, Screen.SERVICE, Screen.SETTINGS)
-        // Modules can also be reached directly over the K-line when standard OBD got no answer.
-        val allowed = vehicleReady || (target == Screen.MODULES && adapterReady)
+        val to = if (target == Screen.HOME || target == Screen.CONNECT) root else target
+        val needsVehicle = to in setOf(Screen.DTC, Screen.MODULES, Screen.CHART, Screen.BATTERY, Screen.READINESS, Screen.FREEZE)
+        // Modules and the battery need only the adapter: modules can be reached directly over the K-line.
+        val allowed = vehicleReady || (to in setOf(Screen.MODULES, Screen.BATTERY) && adapterReady)
         if (needsVehicle && !allowed) {
-            message = "Няма връзка с автомобила. Включете запалването и натиснете „Опитай отново“."
+            message = if (session == null) "Първо се свържете с адаптера." else "Няма връзка с автомобила. Включете запалването и натиснете „Опитай отново“."
             return
         }
-        if (screen == Screen.LIVE && target != Screen.LIVE) stopLive()
-        screen = target
-        when (target) {
+        if (to == screen) return
+        if (to in TABS) trail.clear() else trail.addLast(screen)
+        show(to)
+        when (to) {
             Screen.DTC -> if (!dtc.loaded && !dtc.loading) readDtcs()
-            Screen.LIVE -> startLive()
             Screen.READINESS -> loadReadiness()
             Screen.FREEZE -> if (freeze.data == null) loadFreeze()
-            Screen.INFO -> if (info.data == null) loadInfo()
+            Screen.INFO -> if (info.data == null && session != null) loadInfo()
             Screen.GARAGE -> refreshGarage()
+            Screen.BATTERY -> startBatteryTest()
             else -> Unit
         }
     }
 
+    /** Changes the screen; live data and the battery test run only while they are looked at. */
+    private fun show(to: Screen) {
+        val from = screen
+        screen = to
+        if (to == Screen.LIVE || to == Screen.CHART) startLive() else live.stop()
+        if (from == Screen.BATTERY && to != Screen.BATTERY) stopBatteryTest()
+        if (from == Screen.MODULES && to != Screen.MODULES) stopModuleScan()
+    }
+
+    /** Returns false when the system should handle back (leave the app). */
+    fun back(): Boolean {
+        if (screen == Screen.CONNECT || screen == Screen.HOME) return false
+        val to = trail.removeLastOrNull() ?: root
+        show(if (to == Screen.HOME || to == Screen.CONNECT) root else to)
+        return true
+    }
+
+    /** True when the screen is the start of a tab (the bottom bar shows, no back arrow). */
+    val onTab: Boolean get() = screen in TABS
+
     // --------------------------------------------------------------- settings
 
     /** The start animation has played (not in screen tests, where it would cover the screen being tested). */
-    var splashDone by mutableStateOf(android.os.Build.FINGERPRINT == "robolectric")
+    var splashDone by mutableStateOf(isScreenTest)
         private set
 
     fun finishSplash() {
@@ -447,139 +469,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("theme", mode.name).apply()
     }
 
-    // --------------------------------------------------------------- app updates
-
-    sealed interface UpdateState {
-        data object Idle : UpdateState
-        data object Checking : UpdateState
-        data object UpToDate : UpdateState
-        data class Available(val release: AppRelease) : UpdateState
-        data class Downloading(val release: AppRelease, val progress: Float) : UpdateState
-        data class Ready(val release: AppRelease, val apk: File) : UpdateState
-        data class Failed(val text: String, val release: AppRelease? = null) : UpdateState
-    }
-
-    var update by mutableStateOf<UpdateState>(UpdateState.Idle)
+    /** Connect to the last adapter as soon as the app opens. */
+    var autoConnect by mutableStateOf(prefs.getBoolean("autoConnect", false))
         private set
 
-    /** Look for a new version on GitHub when the app starts (at most every 12 hours). */
-    var autoUpdateCheck by mutableStateOf(prefs.getBoolean("autoUpdate", true))
-        private set
-    var updateCheckedAt by mutableStateOf(prefs.getLong("updateCheckedAt", 0L))
-        private set
-
-    fun chooseAutoUpdateCheck(on: Boolean) {
-        autoUpdateCheck = on
-        prefs.edit().putBoolean("autoUpdate", on).apply()
-    }
-
-    private fun maybeCheckUpdateOnStart() {
-        if (!autoUpdateCheck) return
-        if (android.os.Build.FINGERPRINT == "robolectric") return // screen tests: no real network
-        if (System.currentTimeMillis() - updateCheckedAt < 12 * 3600_000L) return
-        checkForUpdate(manual = false)
-    }
-
-    fun checkForUpdate(manual: Boolean = true) {
-        if (update is UpdateState.Checking || update is UpdateState.Downloading) return
-        val app = getApplication<Application>()
-        if (!Network.isOnline(app)) {
-            if (manual) update = UpdateState.Failed("Няма интернет.")
-            return
-        }
-        update = UpdateState.Checking
-        onlineScope.launch {
-            val result = AppUpdater.latest(http)
-            withContext(Dispatchers.Main) {
-                result.onSuccess { r ->
-                    updateCheckedAt = System.currentTimeMillis()
-                    prefs.edit().putLong("updateCheckedAt", updateCheckedAt).apply()
-                    update = if (r != null && AppUpdater.isNewer(r.version, BuildConfig.VERSION_NAME)) {
-                        UpdateState.Available(r)
-                    } else {
-                        UpdateState.UpToDate
-                    }
-                    if (!manual && update is UpdateState.Available) message = "Има нова версия на Check OBD: ${r?.version}. Вижте „Настройки“."
-                    if (!manual && update is UpdateState.UpToDate) update = UpdateState.Idle
-                }.onFailure { e ->
-                    update = if (manual) UpdateState.Failed(e.message ?: "Неуспешна проверка.") else UpdateState.Idle
-                }
-            }
-        }
-    }
-
-    fun downloadUpdate() {
-        val r = when (val u = update) {
-            is UpdateState.Available -> u.release
-            is UpdateState.Failed -> u.release ?: return
-            else -> return
-        }
-        val app = getApplication<Application>()
-        val dest = File(File(app.cacheDir, "updates"), "CheckOBD-${r.version}.apk")
-        update = UpdateState.Downloading(r, 0f)
-        onlineScope.launch {
-            var last = 0L
-            val ok = AppUpdater.download(r.apkUrl, dest) { p ->
-                val now = System.currentTimeMillis()
-                if (now - last > 150) {
-                    last = now
-                    viewModelScope.launch { if (update is UpdateState.Downloading) update = UpdateState.Downloading(r, p) }
-                }
-            }
-            val problem = if (ok) checkApk(dest, r) else "Изтеглянето не успя. Опитайте пак."
-            withContext(Dispatchers.Main) {
-                update = if (problem == null) UpdateState.Ready(r, dest) else UpdateState.Failed(problem, r)
-                if (problem != null) dest.delete()
-            }
-        }
-    }
-
-    /**
-     * Before offering to install: the file must be this app, a newer version, and signed with the same
-     * key as the installed one (Android would refuse anything else anyway, with a less clear message).
-     */
-    @Suppress("DEPRECATION")
-    private fun checkApk(apk: File, r: AppRelease): String? {
-        val pm = getApplication<Application>().packageManager
-        val name = getApplication<Application>().packageName
-        val flags = if (android.os.Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
-        else android.content.pm.PackageManager.GET_SIGNATURES
-        val info = runCatching { pm.getPackageArchiveInfo(apk.path, flags) }.getOrNull() ?: return "Изтегленият файл не е приложение."
-        if (info.packageName != name) return "Изтегленият файл е друго приложение."
-        val code = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-        if (code <= BuildConfig.VERSION_CODE) return "Изтеглената версия (${r.version}) не е по-нова от инсталираната."
-        val installed = runCatching { pm.getPackageInfo(name, flags) }.getOrNull() ?: return null
-        fun sigs(p: android.content.pm.PackageInfo): Set<String>? = if (android.os.Build.VERSION.SDK_INT >= 28) {
-            p.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet()
-        } else {
-            p.signatures?.map { it.toCharsString() }?.toSet()
-        }
-        val a = sigs(info)
-        val b = sigs(installed)
-        if (a != null && b != null && a != b) return "Изтеглената версия е подписана с друг ключ и не може да замени инсталираната."
-        return null
-    }
-
-    /** The garage and the settings are reachable both before and after connecting. */
-    fun closeGarage() {
-        screen = if (session != null) Screen.HOME else Screen.CONNECT
-    }
-
-    /** Returns false when the system should handle back (leave the app). */
-    fun back(): Boolean = when (screen) {
-        Screen.CONNECT, Screen.HOME -> false
-        Screen.GARAGE, Screen.SETTINGS -> {
-            closeGarage()
-            true
-        }
-        Screen.SERVICE -> {
-            if (serviceFrom == Screen.GARAGE) open(Screen.GARAGE) else if (session != null) open(Screen.HOME) else closeGarage()
-            true
-        }
-        else -> {
-            open(Screen.HOME)
-            true
-        }
+    fun chooseAutoConnect(on: Boolean) {
+        autoConnect = on
+        prefs.edit().putBoolean("autoConnect", on).apply()
     }
 
     // --------------------------------------------------------------- scanning
@@ -616,19 +512,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull() ?: return
         stopScan()
         val order = transportOrder(device, seenBle)
-        connectWith(name, order, SavedDevice(address, name)) { kind ->
-            if (kind == LinkMode.BLE) BleTransport(getApplication(), device) else ClassicTransport(adapter, device)
-        }
+        connectTo(
+            Target(name, order, SavedDevice(address, name), reconnects = true) { kind ->
+                if (kind == LinkMode.BLE) BleTransport(getApplication(), device) else ClassicTransport(adapter, device)
+            },
+        )
     }
 
     fun connectDemo(scenario: DemoScenario = DemoScenario.NORMAL) {
         stopScan()
         demoScenario = scenario
         demoGarage.all().forEach { demoGarage.delete(it.id) }
-        connectWith("демо: ${scenario.title}", listOf(LinkMode.AUTO), null) {
-            SimulatedElm(scenario, clock = { android.os.SystemClock.elapsedRealtime() })
-        }
+        connectTo(
+            Target("демо: ${scenario.title}", listOf(LinkMode.AUTO), null, reconnects = false) {
+                SimulatedElm(scenario, clock = { android.os.SystemClock.elapsedRealtime() }, latencyMs = 35)
+            },
+        )
     }
+
+    /** For the screen tests: a car whose link can be dropped, treated like a real one. */
+    internal fun connectForTest(make: () -> ObdTransport) =
+        connectTo(Target("тест", listOf(LinkMode.AUTO), null, reconnects = true) { make() })
 
     private var demoScenario: DemoScenario? = null
 
@@ -651,49 +555,82 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return if (remembered != null && remembered in order) listOf(remembered) + (order - remembered) else order
     }
 
-    private fun connectWith(
-        label: String,
-        order: List<LinkMode>,
-        save: SavedDevice?,
-        makeTransport: (LinkMode) -> ObdTransport,
-    ) {
+    /** What the user connected to: enough to get the link back when it drops. */
+    private class Target(
+        val label: String,
+        val order: List<LinkMode>,
+        val save: SavedDevice?,
+        val reconnects: Boolean,
+        val transport: (LinkMode) -> ObdTransport,
+    )
+
+    private var target: Target? = null
+
+    private fun connectTo(t: Target) {
         disconnectInternal()
+        log.note("═══ нова връзка: ${t.label} ═══")
+        target = t
         connectJob = viewModelScope.launch {
-            conn = ConnState.Connecting("Свързване с $label…")
-            var lastError: Throwable? = null
-            for (kind in order) {
-                val t = makeTransport(kind)
-                try {
-                    conn = ConnState.Connecting("Свързване (${t.description})…")
-                    withTimeout(45_000) { t.connect() }
-                    conn = ConnState.Connecting("Инициализация на адаптера…")
-                    val s = ObdSession(Elm327(t, log), log) { android.os.SystemClock.elapsedRealtime() }
-                    s.initAdapter()
-                    transport = t
-                    session = s
-                    demo = t is SimulatedElm
-                    linkDescription = t.description
-                    adapterVersion = s.adapterVersion
-                    save?.let { saveDevice(it, kind) }
-                    conn = ConnState.Connected
-                    screen = Screen.HOME
-                    connectVehicle(s)
-                    return@launch
-                } catch (e: CancellationException) {
-                    t.close()
-                    throw e
-                } catch (e: Exception) {
-                    log.note("неуспех (${t.description}): ${e.message}")
-                    t.close()
-                    lastError = e
+            conn = ConnState.Connecting("Свързване с ${t.label}…")
+            val error = openLink(t, 45_000) { conn = ConnState.Connecting(it) }
+            val s = session
+            if (error == null && s != null) {
+                conn = ConnState.Connected
+                // Another tab opened meanwhile stays: the user is reading something there.
+                if (screen == Screen.CONNECT) {
+                    trail.clear()
+                    show(Screen.HOME)
                 }
+                connectVehicle(s)
+                resumeLive()
+            } else {
+                target = null
+                conn = ConnState.Failed(
+                    (error?.message ?: "Неуспешна връзка") +
+                        "\n\nПроверете дали адаптерът е включен в OBD буксата и дали светодиодът му свети. " +
+                        "Затворете други OBD приложения (напр. MUCAR), защото адаптерът приема само една връзка.",
+                )
             }
-            conn = ConnState.Failed(
-                (lastError?.message ?: "Неуспешна връзка") +
-                    "\n\nПроверете дали адаптерът е включен в OBD буксата и дали светодиодът му свети. " +
-                    "Затворете други OBD приложения (напр. MUCAR), защото адаптерът приема само една връзка.",
-            )
         }
+    }
+
+    /** Opens the Bluetooth link and sets the adapter up. Returns what went wrong, or null. */
+    private suspend fun openLink(t: Target, timeoutMs: Long, step: (String) -> Unit): Throwable? {
+        var lastError: Throwable = TransportException("Неуспешна връзка")
+        for (kind in t.order) {
+            var link: ObdTransport? = null
+            try {
+                // Fails by itself when Bluetooth was switched off meanwhile.
+                val l = t.transport(kind)
+                link = l
+                step("Свързване (${l.description})…")
+                withTimeout(timeoutMs) { l.connect() }
+                step("Инициализация на адаптера…")
+                val s = ObdSession(Elm327(l, log), log) { android.os.SystemClock.elapsedRealtime() }
+                s.initAdapter()
+                transport = l
+                session = s
+                demo = l is SimulatedElm && !t.reconnects
+                linkDescription = l.description
+                adapterVersion = s.adapterVersion
+                t.save?.let { saveDevice(it, kind) }
+                // The way that worked goes first when the link has to be opened again.
+                target = Target(t.label, listOf(kind), t.save, t.reconnects, t.transport)
+                return null
+            } catch (e: TimeoutCancellationException) {
+                log.note("неуспех (${link?.description ?: kind.title}): няма отговор за ${timeoutMs / 1000} с")
+                link?.close()
+                lastError = TransportException("Адаптерът не отговори навреме")
+            } catch (e: CancellationException) {
+                link?.close()
+                throw e
+            } catch (e: Exception) {
+                log.note("неуспех (${link?.description ?: kind.title}): ${e.message}")
+                link?.close()
+                lastError = e
+            }
+        }
+        return lastError
     }
 
     private fun saveDevice(d: SavedDevice, kind: LinkMode) {
@@ -708,9 +645,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun connectVehicle(s: ObdSession) {
         vehicleError = null
         connectDiagnosis = null
-        busy = "Свързване с автомобила…"
+        work = "Свързване с автомобила…"
         try {
-            // Tried first, for a faster reconnect: the protocol saved for this VIN (if the user gave one),
+            // Tried first, for a faster connection: the protocol saved for this VIN (if the user gave one),
             // else that of the car last seen with this adapter.
             val fromGarage = car?.protocol ?: lastDevice?.address?.takeIf { !demo }?.let { garage.lastForAdapter(it)?.protocol }
             val preferred = (fromGarage ?: prefs.getString("protocol", null)?.firstOrNull())?.let { ObdProtocol.fromCode(it) }
@@ -718,12 +655,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val known = if (demo) emptyList() else lastDevice?.address?.let { a ->
                 runCatching { garage.all() }.getOrDefault(emptyList()).filter { it.adapter == a }.mapNotNull { c -> c.protocol?.let { ObdProtocol.fromCode(it) } }
             }.orEmpty()
-            val p = s.connectVehicle(if (demo) null else preferred, known) { step -> busy = step }
+            val p = s.connectVehicle(if (demo) null else preferred, known) { step -> work = step }
             protocol = p
             connectAttempts = s.attempts
             if (!demo) prefs.edit().putString("protocol", p.code.toString()).apply()
-            busy = "Четене на данни за автомобила…"
+            work = "Четене на данни за автомобила…"
             loadOverview(s)
+            log.note("кола: ${vehicle.shortName.ifBlank { "неизвестна" }}, VIN ${overview.vin ?: "няма"}, протокол ${p.code}")
         } catch (e: VehicleNotRespondingException) {
             connectAttempts = s.attempts
             val voltage = runCatching { s.batteryVoltage() }.getOrNull()
@@ -734,7 +672,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: TransportException) {
             connectionLost(e)
         } finally {
-            busy = null
+            work = null
         }
     }
 
@@ -764,8 +702,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun retryVehicle() {
         val s = session ?: return
-        if (opJob?.isActive == true) return
-        opJob = viewModelScope.launch { connectVehicle(s) }
+        if (opJob?.isActive == true || connectJob?.isActive == true) return
+        opJob = viewModelScope.launch {
+            connectVehicle(s)
+            resumeLive()
+        }
     }
 
     private suspend fun loadOverview(s: ObdSession) {
@@ -802,7 +743,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The car whose service screen is open (the connected one, or one from the garage). */
     var serviceCarId by mutableStateOf<String?>(null)
         private set
-    private var serviceFrom = Screen.HOME
 
     val serviceCar: CarRecord?
         get() = serviceCarId?.let { id -> car?.takeIf { it.id == id } ?: garageCars.firstOrNull { it.id == id } }
@@ -828,21 +768,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             message = "Първо се свържете с колата или я изберете от гаража."
             return
         }
-        if (screen == Screen.LIVE) stopLive()
-        serviceFrom = screen
         serviceCarId = id
-        screen = Screen.SERVICE
+        open(Screen.SERVICE)
+    }
+
+    /** The garage car whose own screen is open. */
+    var openCarId by mutableStateOf<String?>(null)
+        private set
+    val openCar: CarRecord? get() = openCarId?.let { id -> garageCars.firstOrNull { it.id == id } }
+
+    fun openCar(id: String) {
+        openCarId = id
+        open(Screen.CAR)
+    }
+
+    /** Changes a garage car, also when it is the one connected now. */
+    private fun changeCar(id: String, change: (CarRecord) -> CarRecord) {
+        if (car?.id == id) {
+            updateCar(change)
+        } else {
+            val c = realGarage.get(id) ?: return
+            runCatching { realGarage.save(change(c)) }
+            refreshGarage()
+        }
+    }
+
+    // ------------------------------------------------------------- reminders
+
+    /** Notifications on the phone for the deadlines and the service. */
+    var reminders by mutableStateOf(prefs.getBoolean(ReminderJob.PREF_ON, true))
+        private set
+
+    fun chooseReminders(on: Boolean) {
+        reminders = on
+        prefs.edit().putBoolean(ReminderJob.PREF_ON, on).apply()
+        scheduleReminders()
+    }
+
+    private fun scheduleReminders() {
+        val wanted = reminders && garageCars.any { it.deadlines.dates.isNotEmpty() || it.service.isSet }
+        ReminderJob.schedule(getApplication(), wanted)
+    }
+
+    fun setDeadline(carId: String, kind: DeadlineKind, date: Long?) {
+        changeCar(carId) { it.copy(deadlines = it.deadlines.with(kind, date)) }
+        scheduleReminders()
     }
 
     private fun updateService(change: (ServicePlan) -> ServicePlan) {
         val id = serviceCarId ?: return
-        if (car?.id == id) {
-            updateCar { it.copy(service = change(it.service)) }
-        } else {
-            val c = realGarage.get(id) ?: return
-            runCatching { realGarage.save(c.copy(service = change(c.service))) }
-            refreshGarage()
-        }
+        changeCar(id) { it.copy(service = change(it.service)) }
+        scheduleReminders()
     }
 
     /** Interval and last service as the user set them. */
@@ -871,12 +847,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val id = serviceCarId ?: return
         val note = km?.let { "при " + String.format(java.util.Locale("bg"), "%,d", it) + " км" }
         val record = ScanRecord(System.currentTimeMillis(), ScanRecord.SERVICE, emptyList(), note)
-        if (car?.id == id) {
-            updateCar { it.copy(history = (it.history + record).takeLast(Garage.MAX_HISTORY)) }
-        } else {
-            realGarage.get(id)?.let { c -> runCatching { realGarage.save(c.copy(history = (c.history + record).takeLast(Garage.MAX_HISTORY))) } }
-            refreshGarage()
-        }
+        changeCar(id) { it.copy(history = (it.history + record).takeLast(Garage.MAX_HISTORY)) }
         message = "Обслужването е запомнено. Нулирайте и напомнянето на таблото — стъпките са на този екран."
     }
 
@@ -961,6 +932,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         garageCars = runCatching { realGarage.all() }.getOrDefault(emptyList())
     }
 
+    /** Reads the garage from the disk again (a test wrote to it). */
+    internal fun reloadGarage() {
+        garageCars = runCatching { realGarage.reload() }.getOrDefault(emptyList())
+    }
+
     /** Saves the user's corrections (empty fields clear a correction). */
     fun saveUserVehicle(user: UserVehicle) {
         updateCar { it.copy(user = user) }
@@ -970,20 +946,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Title and corrections typed for a car in the garage (empty fields clear them). */
     fun editGarageCar(id: String, title: String?, user: UserVehicle) {
         val clean = title?.trim()?.ifBlank { null }
-        if (car?.id == id) {
-            updateCar { it.copy(title = clean, user = user) }
-            recomputeVehicle()
-        } else {
-            // The garage screen lists the real cars, also while a demo car is connected.
-            val c = realGarage.get(id) ?: return
-            runCatching { realGarage.save(c.copy(title = clean, user = user)) }
-        }
-        refreshGarage()
+        changeCar(id) { it.copy(title = clean, user = user) }
+        if (car?.id == id) recomputeVehicle()
     }
 
     fun deleteCar(id: String) {
         runCatching { realGarage.delete(id) }
         refreshGarage()
+        if (screen == Screen.CAR) back()
     }
 
     /** Identity of a garage car without connecting (for the garage screen). */
@@ -1008,8 +978,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Checks which commands the adapter knows and whether its K-line is real (see [AdapterCheck]). */
     fun runAdapterCheck() {
         op("Проверка на адаптера…") { s ->
-            stopLive()
-            adapterReport = AdapterCheck(s) { android.os.SystemClock.elapsedRealtime() }.run { step -> busy = step }
+            adapterReport = AdapterCheck(s) { android.os.SystemClock.elapsedRealtime() }.run { step -> work = step }
         }
     }
 
@@ -1035,22 +1004,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         disconnectInternal()
-        screen = Screen.CONNECT
         conn = ConnState.Idle
+        leaveCarScreens()
+    }
+
+    /** Without a connection only the connection screen, the garage and the settings have something to show. */
+    private fun leaveCarScreens() {
+        if (screen in setOf(Screen.GARAGE, Screen.CAR, Screen.SETTINGS, Screen.TERMINAL) || (screen == Screen.SERVICE && serviceCar != null)) return
+        trail.clear()
+        show(Screen.CONNECT)
     }
 
     private fun disconnectInternal() {
         connectJob?.cancel()
-        opJob?.cancel()
-        liveJob?.cancel()
         connectJob = null
-        opJob = null
-        liveJob = null
-        transport?.close()
-        transport = null
-        session = null
+        target = null
+        closeLink()
         demo = false
-        busy = null
         protocol = null
         vehicleError = null
         connectDiagnosis = null
@@ -1066,31 +1036,98 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         serviceReminded = false
         onlineBusy = false
         triedOnline.clear()
+        forgetReadings()
+        live.reset()
+    }
+
+    /** Stops what uses the adapter and closes the link. What was read stays. */
+    private fun closeLink() {
+        opJob?.cancel()
+        opJob = null
+        batteryJob = null
+        live.stop()
+        transport?.close()
+        transport = null
+        session = null
+        work = null
+    }
+
+    /** Everything read from the car, except who it is. */
+    private fun forgetReadings() {
         dtc = DtcUi()
         clearNotice = null
         modules = ModulesUi()
-        live = LiveUi()
+        check = CheckUi()
+        battery = null
         readiness = Loadable()
         freeze = Loadable()
         info = Loadable()
     }
 
+    /**
+     * The link dropped. With a real adapter the app gets it back by itself (a phone call, a weak signal, the
+     * adapter restarting while the engine is cranked), keeping what is on screen; the demo just ends.
+     */
     private fun connectionLost(e: Throwable) {
         log.note("връзката прекъсна: ${e.message}")
-        disconnectInternal()
-        screen = Screen.CONNECT
-        conn = ConnState.Failed("Връзката с адаптера прекъсна. Свържете се отново.")
+        val t = target
+        if (t == null || !t.reconnects) {
+            disconnectInternal()
+            conn = ConnState.Failed("Връзката с адаптера прекъсна. Свържете се отново.")
+            leaveCarScreens()
+            return
+        }
+        connectJob?.cancel()
+        closeLink()
+        settleInterrupted()
+        conn = ConnState.Reconnecting(1)
+        connectJob = viewModelScope.launch {
+            val before = car?.id
+            for (attempt in 1..RECONNECT_TRIES) {
+                conn = ConnState.Reconnecting(attempt)
+                delay(1_500L * attempt)
+                if (openLink(t, 15_000) { } != null) continue
+                val s = session ?: continue
+                conn = ConnState.Connected
+                connectVehicle(s)
+                // The adapter may have been moved to another car meanwhile: nothing of the old one stays.
+                if (car?.id != before) { forgetReadings(); live.reset() }
+                if (vehicleReady) {
+                    message = "Връзката е възстановена."
+                    resumeLive()
+                }
+                return@launch
+            }
+            disconnectInternal()
+            conn = ConnState.Failed("Връзката с адаптера прекъсна и не се възстанови. Свържете се отново.")
+            leaveCarScreens()
+        }
+    }
+
+    /** An operation was cut in the middle: nothing may stay "loading" forever. */
+    private fun settleInterrupted() {
+        if (dtc.loading) dtc = dtc.copy(loading = false, error = "Връзката прекъсна по време на четенето.")
+        if (modules.scanning) modules = modules.copy(scanning = false, finished = true, error = "Връзката прекъсна по време на търсенето.")
+        if (check.running) check = check.copy(step = null, error = "Връзката прекъсна по време на проверката. Пуснете я отново.")
+        if (readiness.loading) readiness = Loadable(error = "Връзката прекъсна.")
+        if (freeze.loading) freeze = Loadable(error = "Връзката прекъсна.")
+        if (info.loading) info = Loadable(error = "Връзката прекъсна.")
+        if (screen == Screen.BATTERY) back()
     }
 
     /** Runs one adapter operation at a time and turns errors into messages. */
     private fun op(label: String, onError: ((String) -> Unit)? = null, block: suspend (ObdSession) -> Unit): Boolean {
-        val s = session ?: run { message = "Няма връзка с адаптера"; return false }
+        val s = session ?: run { message = "Няма връзка с адаптера."; return false }
         if (opJob?.isActive == true) {
-            message = "Изчакайте текущата операция да завърши"
+            message = "Изчакайте текущата операция да завърши."
             return false
         }
         opJob = viewModelScope.launch {
-            busy = label
+            // Right after connecting the app still reads who the car is: two things must never talk to the
+            // adapter at once, so this one goes next.
+            connectJob?.join()
+            if (session !== s) return@launch
+            work = label
             try {
                 block(s)
             } catch (e: CancellationException) {
@@ -1101,7 +1138,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val text = e.message ?: e.javaClass.simpleName
                 if (onError != null) onError(text) else message = text
             } finally {
-                busy = null
+                work = null
             }
         }
         return true
@@ -1161,12 +1198,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             clearNotice = notice
             message = notice.title
+            check = CheckUi() // its result speaks of the codes before
             if (result.ok && gone > 0) addHistory(ScanRecord.CLEAR, before.filter { it !in after }, "OBD")
 
             // The module list (if scanned) shows the same control units: refresh the ones that had codes.
             val stale = modules.modules.filter { it.dtcs.isNotEmpty() && it.type != DiagType.KLINE }
             if (result.ok && stale.isNotEmpty() && s.protocol.isCan) {
-                busy = "Проверка на модулите…"
+                work = "Проверка на модулите…"
                 val fresh = soft {
                     ModuleScanner(s).scan(false, brand, { _, _, _ -> }, {}, only = stale.map { ModuleAddress(it.tx, it.rx, it.catalogName) })
                 }
@@ -1179,8 +1217,145 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             loadOverview(s)
             // Cleared from the home screen: show the result where the list is.
-            if (screen == Screen.HOME) screen = Screen.DTC
+            if (screen == Screen.HOME) open(Screen.DTC)
         }
+    }
+
+    // ------------------------------------------------------------ full check
+
+    var check by mutableStateOf(CheckUi())
+        private set
+
+    /** Battery, engine, readiness and all modules, one after another, with one verdict at the end. */
+    fun runCheck() {
+        if (check.running) return
+        val previous = car?.lastCheck()
+        clearNotice = null
+        check = CheckUi(step = CheckStep.BATTERY)
+        val started = op("Пълна проверка…", onError = { check = check.copy(step = null, error = it) }) { s ->
+            try {
+                val voltage = s.batteryVoltage()
+                val rpm = soft { s.readPid(0x0C) }
+                check = check.copy(step = CheckStep.ENGINE)
+                var engineError: String? = null
+                val engine = try {
+                    val stored = s.readDtcs(0x03)
+                    val pending = s.readDtcs(0x07)
+                    val permanent = soft { s.readDtcs(0x0A) }.orEmpty()
+                    dtc = DtcUi(loaded = true, stored = stored, pending = pending, permanent = permanent)
+                    stored + pending + permanent
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: TransportException) {
+                    throw e
+                } catch (e: Exception) {
+                    engineError = e.message
+                    null
+                }
+                check = check.copy(step = CheckStep.READINESS)
+                val ready = soft { s.readiness() }
+                if (ready != null) {
+                    readiness = Loadable(data = ready)
+                    overview = overview.copy(readiness = ready, voltage = voltage ?: overview.voltage)
+                }
+                check = check.copy(step = CheckStep.MODULES)
+                val found = if (s.protocol.isCan) checkModules(s) else null
+                val result = HealthResult(
+                    time = System.currentTimeMillis(),
+                    voltage = voltage,
+                    engineRunning = rpm?.let { it > 300 },
+                    engine = engine,
+                    engineError = engineError,
+                    readiness = ready,
+                    modules = found,
+                    modulesNote = if (found == null) {
+                        "Колата не е с CAN шина: останалите модули се търсят отделно от „Всички модули“ (1–2 минути)."
+                    } else {
+                        null
+                    },
+                )
+                addHistory(
+                    ScanRecord.CHECK, result.codes.map { it.displayCode },
+                    listOfNotNull(voltage?.let { volts(it) }, found?.let { modulesText(it.size) }).joinToString(", ").ifBlank { null },
+                )
+                check = CheckUi(result = result, previous = previous)
+            } catch (e: CancellationException) {
+                if (check.running) check = check.copy(step = null)
+                throw e
+            }
+        }
+        if (!started) check = check.copy(step = null)
+    }
+
+    /** The quick list, then the modules only a full scan found before. */
+    private suspend fun checkModules(s: ObdSession): List<FoundModule> {
+        modules = ModulesUi(scanning = true)
+        try {
+            val scanner = ModuleScanner(s)
+            val found = scanner.scan(
+                false, brand,
+                onProgress = { done, total, label ->
+                    modules = modules.copy(done = done, total = total, current = label)
+                    check = check.copy(stepProgress = if (total > 0) done.toFloat() / total else 0f, detail = label)
+                },
+                onFound = { m -> modules = modules.copy(modules = modules.modules + m) },
+            )
+            val missing = knownModules.filter { k -> k.is29 == s.protocol.is29bit && found.none { it.responseHeader == k.header } }
+            val more = if (missing.isEmpty()) emptyList() else scanner.scan(
+                false, brand, { _, _, _ -> }, { m -> modules = modules.copy(modules = modules.modules + m) },
+                only = missing.map { ModuleAddress(it.tx, it.rx, it.name) },
+            )
+            val all = found + more.filter { m -> found.none { it.responseHeader == m.responseHeader } }
+            modules = modules.copy(scanning = false, finished = true, modules = all)
+            updateCar { it.copy(modules = Garage.fromModules(all)) }
+            applyVin(VinReader.withModules(overview.vinReport, all))
+            return all
+        } catch (e: Exception) {
+            // A lost link is told apart in [settleInterrupted].
+            if (e !is TransportException && modules.scanning) modules = modules.copy(scanning = false, finished = true)
+            throw e
+        }
+    }
+
+    fun stopCheck() {
+        if (check.running) opJob?.cancel()
+    }
+
+    // ---------------------------------------------------------- battery test
+
+    var battery by mutableStateOf<BatteryRun?>(null)
+        private set
+    private var batteryJob: Job? = null
+
+    /** Reads the voltage several times a second until the screen is left. */
+    private fun startBatteryTest() {
+        val run = BatteryRun()
+        battery = run
+        val started = op("Четене на напрежението…") { s ->
+            var n = 0
+            while (true) {
+                val v = s.batteryVoltage()
+                // Now and then the car is asked whether the engine turns: the voltage alone cannot tell an
+                // engine without charging from one that did not start.
+                val running = if (++n % 8 == 0 && vehicleReady) (soft { s.readPid(0x0C) } ?: 0.0) > 300 else null
+                if (v != null) run.add(android.os.SystemClock.elapsedRealtime(), v, running)
+                delay(if (v == null) 500 else 120)
+            }
+        }
+        if (started) batteryJob = opJob
+    }
+
+    fun restartBatteryTest() {
+        val old = batteryJob
+        viewModelScope.launch {
+            old?.cancelAndJoin()
+            if (screen == Screen.BATTERY) startBatteryTest()
+        }
+    }
+
+    private fun stopBatteryTest() {
+        batteryJob?.cancel()
+        batteryJob = null
     }
 
     // --------------------------------------------------------------- modules
@@ -1202,7 +1377,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 modules = modules.copy(scanning = false, finished = true, modules = found)
                 updateCar { it.copy(modules = Garage.fromModules(found)) }
-                addHistory(ScanRecord.MODULES, found.flatMap { m -> m.dtcs.map { it.displayCode } }.distinct(), "${found.size} модула")
+                addHistory(ScanRecord.MODULES, found.flatMap { m -> m.dtcs.map { it.displayCode } }.distinct(), modulesText(found.size))
                 val before = overview.vinReport
                 if (before.vin == null && s.protocol.isCan) {
                     // The VIN may only be stored in a module the scan just found.
@@ -1210,8 +1385,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     applyVin(VinReader.withModules(before, found))
                 }
-            } finally {
+            } catch (e: CancellationException) {
                 if (modules.scanning) modules = modules.copy(scanning = false, finished = true)
+                throw e
             }
         }
         if (!started) modules = ModulesUi()
@@ -1232,25 +1408,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     scanning = false, finished = true, modules = found,
                     error = if (found.isEmpty()) {
                         "Нито един модул не отговори по K-line. Проверете дали запалването е включено. Ако е — пратете лога " +
-                            "(„Информация“ → „Експорт на лога“), за да се види какво отговаря адаптерът."
+                            "(„Още“ → „Изпрати лога“), за да се види какво отговаря адаптерът."
                     } else {
                         null
                     },
                 )
                 if (found.isNotEmpty()) {
                     updateCar { it.copy(modules = Garage.fromModules(found)) }
-                    addHistory(ScanRecord.MODULES, found.flatMap { m -> m.dtcs.map { it.displayCode } }.distinct(), "${found.size} модула, K-line")
+                    addHistory(ScanRecord.MODULES, found.flatMap { m -> m.dtcs.map { it.displayCode } }.distinct(), modulesText(found.size) + ", K-line")
                     applyVin(VinReader.withModules(overview.vinReport, found))
                 }
-            } finally {
+            } catch (e: CancellationException) {
                 if (modules.scanning) modules = modules.copy(scanning = false, finished = true)
+                throw e
             }
         }
         if (!started) modules = ModulesUi()
     }
 
     fun stopModuleScan() {
-        if (modules.scanning) opJob?.cancel()
+        if (modules.scanning && !check.running) opJob?.cancel()
     }
 
     fun clearModules(list: List<FoundModule>) {
@@ -1301,6 +1478,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             clearNotice = notice
             message = notice.title
+            check = CheckUi() // its result speaks of the codes before
 
             // The engine list (OBD) and the lamp status are now out of date too.
             dtc = DtcUi()
@@ -1311,67 +1489,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------- live data
 
+    val live = LiveData(
+        prefs, viewModelScope,
+        adapterTaken = { opJob?.isActive == true || connectJob?.isActive == true },
+        onLost = { connectionLost(it) },
+        clock = { android.os.SystemClock.elapsedRealtime() },
+    )
+
+    /** The car started answering while its live data are on screen. */
+    private fun resumeLive() {
+        if (screen == Screen.LIVE || screen == Screen.CHART) startLive()
+    }
+
     private fun startLive() {
         val s = session ?: return
-        liveJob?.cancel()
-        liveJob = viewModelScope.launch {
-            if (live.supported.isEmpty()) {
-                live = live.copy(loading = true, error = null)
-                while (opJob?.isActive == true) delay(200)
-                try {
-                    val defs = s.supportedPids(1).filter { !Pids.isSupportMask(it) }.mapNotNull { Pids.all[it] }
-                    val saved = prefs.getString("pinned", null)
-                        ?.split(',')?.mapNotNull { it.toIntOrNull(16) }
-                        ?.filter { p -> defs.any { it.pid == p } }
-                    val pinned = saved?.takeIf { it.isNotEmpty() }
-                        ?: Pids.defaultPinned.filter { p -> defs.any { it.pid == p } }.take(8)
-                    live = LiveUi(supported = defs, pinned = pinned)
-                    if (defs.isEmpty()) live = live.copy(error = "Автомобилът не съобщава поддържани параметри.")
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: TransportException) {
-                    connectionLost(e)
-                    return@launch
-                } catch (e: Exception) {
-                    live = live.copy(loading = false, error = e.message)
-                    return@launch
-                }
-            }
-            while (isActive) {
-                val pins = live.pinned
-                if (pins.isEmpty() || opJob?.isActive == true) {
-                    delay(300)
-                    continue
-                }
-                for (pid in pins) {
-                    if (!isActive) break
-                    try {
-                        val def = Pids.all[pid] ?: continue
-                        val raw = s.readPidRaw(pid)
-                        live = live.copy(values = live.values + (pid to (raw?.let { def.formatRaw(it) } ?: "—")))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: TransportException) {
-                        connectionLost(e)
-                        return@launch
-                    } catch (_: Exception) {
-                        // A single failed read is not fatal; keep polling.
-                    }
-                }
-                delay(50)
-            }
-        }
+        if (s.vehicleConnected) live.start(s)
     }
 
-    private fun stopLive() {
-        liveJob?.cancel()
-        liveJob = null
-    }
-
-    fun togglePin(pid: Int) {
-        val list = if (pid in live.pinned) live.pinned - pid else live.pinned + pid
-        live = live.copy(pinned = list)
-        prefs.edit().putString("pinned", list.joinToString(",") { "%02X".format(it) }).apply()
+    fun openChart(pid: Int) {
+        live.focus = pid
+        open(Screen.CHART)
     }
 
     // --------------------------------------------------------- other screens
@@ -1420,42 +1557,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------ report
 
-    fun buildReport(): String = buildString {
-        val now = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US).format(Date())
-        appendLine("Check OBD — диагностичен отчет ($now)")
-        vehicle.shortName.ifBlank { null }?.let { appendLine("Автомобил: $it") }
-        overview.vin?.let { appendLine("VIN: $it") }
-        protocol?.let { appendLine("Протокол: ${it.title}") }
-        overview.voltage?.let { appendLine("Напрежение: %.1f V".format(Locale.US, it)) }
-        overview.readiness?.let {
-            appendLine("Лампа на двигателя: ${if (it.milOn) "СВЕТИ" else "не свети"} (${it.dtcCount} запаметени)")
+    fun report(): Report {
+        val c = car
+        val svc = c?.service
+        val lines = buildList {
+            if (svc?.isSet == true) add("Обслужване" to serviceLine(svc.status()))
+            for (d in c?.deadlines?.all().orEmpty()) add(d.kind.title to "${day(d.date)} (${daysLeftText(d.daysLeft)})")
         }
-        if (dtc.loaded) {
-            appendLine()
-            appendLine("ГРЕШКИ НА ДВИГАТЕЛЯ (OBD)")
-            if (dtc.total == 0) appendLine("  няма")
-            fun section(title: String, list: List<EcuDtc>) {
-                if (list.isEmpty()) return
-                appendLine("  $title:")
-                for (d in list) appendLine("    ${d.dtc.code} [${ObdSession.ecuName(d.ecu)}] — ${d.dtc.description}")
-            }
-            section("Запаметени", dtc.stored)
-            section("Изчакващи", dtc.pending)
-            section("Постоянни", dtc.permanent)
-        }
-        if (modules.modules.isNotEmpty()) {
-            appendLine()
-            appendLine("МОДУЛИ")
-            for (m in modules.modules) {
-                val ident = m.identification?.let { " ($it)" }.orEmpty()
-                appendLine("  ${m.title} ${m.addressLabel}$ident")
-                m.readError?.let { appendLine("    ! $it") }
-                if (m.dtcs.isEmpty() && m.readError == null) appendLine("    няма грешки")
-                for (d in m.dtcs) {
-                    val ftb = d.ftbDescription?.let { " ($it)" }.orEmpty()
-                    appendLine("    ${d.displayCode} [${d.kind.title}] — ${d.description}$ftb")
-                }
-            }
+        return Report.of(
+            Report.Companion.Input(
+                car = carTitle(c, vehicle) ?: vehicle.shortName.ifBlank { "Автомобил" },
+                time = System.currentTimeMillis(),
+                vin = overview.vin,
+                protocol = protocol?.title,
+                adapter = listOf(adapterVersion, linkDescription).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { null },
+                odometer = svc?.odoKm?.let { km(it) },
+                check = check.result,
+                engine = if (dtc.loaded) dtc.stored + dtc.pending + dtc.permanent else null,
+                modules = modules.modules,
+                readiness = overview.readiness,
+                voltage = overview.voltage,
+                service = lines,
+            ),
+        )
+    }
+
+    /** The recorded live data as a table, or null when nothing was recorded. */
+    fun finishRecording(): String? = live.stopRecording()?.csv()
+
+    init {
+        viewModelScope.launch {
+            reloadPacks()
+            refreshGarage()
+            maybeUpdatePacks()
+            updates.checkOnStart()
+            scheduleReminders()
         }
     }
 
@@ -1464,5 +1600,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         stopScan()
         disconnectInternal()
         super.onCleared()
+    }
+
+    companion object {
+        /** Screens of the bottom bar. */
+        val TABS = setOf(Screen.CONNECT, Screen.HOME, Screen.CHECK, Screen.LIVE, Screen.GARAGE, Screen.SETTINGS)
+        private const val RECONNECT_TRIES = 4
     }
 }

@@ -88,7 +88,7 @@ fun ConnectScreen(vm: MainViewModel, snackbar: SnackbarHostState, withBluetooth:
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item { Hero(spinning = connecting || vm.scanning) }
-            (vm.update as? MainViewModel.UpdateState.Available)?.let { u ->
+            (vm.updates.state as? UpdateState.Available)?.let { u ->
                 item {
                     StatusCard(
                         Tone.OK, "Нова версия ${u.release.version}",
@@ -176,30 +176,7 @@ fun ConnectScreen(vm: MainViewModel, snackbar: SnackbarHostState, withBluetooth:
             item { HowToCard() }
 
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (vm.garageCars.isNotEmpty()) {
-                        SecondaryButton(
-                            "Гараж (${vm.garageCars.size})",
-                            onClick = { vm.open(Screen.GARAGE) },
-                            icon = Icons.Filled.Warehouse,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    SecondaryButton(
-                        "Демо режим",
-                        onClick = { pickDemo = true },
-                        icon = Icons.Filled.Science,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-            item {
-                SecondaryButton(
-                    "Настройки и информация",
-                    onClick = { vm.open(Screen.SETTINGS) },
-                    icon = Icons.Filled.Settings,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                SecondaryButton("Демо режим", onClick = { pickDemo = true }, icon = Icons.Filled.Science, modifier = Modifier.fillMaxWidth())
             }
         }
     }
