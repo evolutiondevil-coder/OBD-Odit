@@ -15,7 +15,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -73,6 +72,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +80,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -617,18 +618,20 @@ fun BigState(icon: ImageVector, tone: Tone, title: String, text: String?) {
     }
 }
 
-/** Items of a list come in from below, one after another. */
+/**
+ * Results of a list appear one after another (the first few; those further down are simply there). Each has its
+ * place from the start and only fades in, so nothing below it jumps, and it does so once: not again when the
+ * list is scrolled back.
+ */
 @Composable
 fun AppearIn(index: Int = 0, content: @Composable () -> Unit) {
-    val shown = remember { androidx.compose.runtime.mutableStateOf(false) }
+    var seen by rememberSaveable { androidx.compose.runtime.mutableStateOf(index > 7) }
+    val alpha = remember { androidx.compose.animation.core.Animatable(if (seen) 1f else 0f) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay((index.coerceAtMost(8) * 40).toLong())
-        shown.value = true
+        seen = true
+        alpha.animateTo(1f, tween(260, delayMillis = index * 30))
     }
-    AnimatedVisibility(
-        visible = shown.value,
-        enter = fadeIn(tween(320)) + androidx.compose.animation.slideInVertically(tween(320)) { it / 5 } + scaleIn(initialScale = 0.98f),
-    ) { content() }
+    Box(Modifier.graphicsLayer { this.alpha = alpha.value }) { content() }
 }
 
 /** "1 грешка", "2 грешки". */

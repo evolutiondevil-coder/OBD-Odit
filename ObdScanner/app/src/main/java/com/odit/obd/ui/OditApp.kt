@@ -1,17 +1,17 @@
 package com.odit.obd.ui
 
-import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,7 +42,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.windowInsetsStartWidth
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -65,12 +64,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -79,7 +76,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.odit.obd.garage.ServiceLevel
-import kotlin.coroutines.cancellation.CancellationException
 
 /** What the screens ask of the phone: Bluetooth, sharing, the browser, the installer. */
 class AppActions(
@@ -106,17 +102,13 @@ private enum class Tab(val title: String, val icon: ImageVector, val screens: Se
     MORE("Още", Icons.Filled.MoreHoriz, setOf(Screen.SETTINGS)),
 }
 
-private fun Screen.tab(): Int = Tab.entries.indexOfFirst { this in it.screens }
-
-/** How a screen comes in: tabs slide to their side of the bar, other screens over the tab they came from. */
-private fun direction(from: Screen, to: Screen): Int = when {
-    from.tab() >= 0 && to.tab() >= 0 -> if (to.tab() >= from.tab()) 1 else -1
-    to.tab() >= 0 -> -1
-    // The only pairs of inner screens: a car opens its service, a code list opens the modules.
-    from == Screen.SERVICE && to == Screen.CAR -> -1
-    from == Screen.DTC && to == Screen.MODULES -> -1
-    else -> 1
-}
+/**
+ * A change of screens, in milliseconds: the old one fades away in FADE_OUT, the new one appears from FADE_START
+ * on for FADE_IN. In the short time between them the layout may change without being seen.
+ */
+private const val FADE_OUT = 90
+private const val FADE_START = 110
+private const val FADE_IN = 220
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -136,22 +128,7 @@ fun OditApp(vm: MainViewModel, actions: AppActions) {
         onDispose { view.keepScreenOn = false }
     }
 
-    // The screen follows the finger during the back gesture and shrinks a little (Android 14 and later).
-    var backProgress by remember { mutableFloatStateOf(0f) }
-    var backFromLeft by remember { mutableFloatStateOf(1f) }
-    PredictiveBackHandler(enabled = vm.screen != Screen.CONNECT && vm.screen != Screen.HOME) { events ->
-        try {
-            events.collect { e ->
-                backProgress = e.progress
-                backFromLeft = if (e.swipeEdge == androidx.activity.BackEventCompat.EDGE_LEFT) 1f else -1f
-            }
-            vm.back()
-        } catch (_: CancellationException) {
-            // The user changed their mind.
-        } finally {
-            backProgress = 0f
-        }
-    }
+    BackHandler(enabled = vm.screen != Screen.CONNECT && vm.screen != Screen.HOME) { vm.back() }
 
     if (!vm.onlineAsked && vm.screen == Screen.CONNECT && vm.splashDone) OnlineIntroDialog(vm)
 
@@ -171,17 +148,15 @@ fun OditApp(vm: MainViewModel, actions: AppActions) {
                         Modifier
                             .weight(1f)
                             .consumeWindowInsets(WindowInsets.navigationBars)
-                            .consumeWindowInsets(WindowInsets.ime)
-                            .graphicsLayer {
-                                val p = backProgress
-                                scaleX = 1f - 0.08f * p
-                                scaleY = 1f - 0.08f * p
-                                translationX = backFromLeft * p * 28.dp.toPx()
-                                clip = p > 0f
-                                shape = RoundedCornerShape(28.dp)
-                            },
+                            .consumeWindowInsets(WindowInsets.ime),
                     )
-                    AnimatedVisibility(vm.onTab && !typing && !side, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                    // The bar takes or gives back its room at once, in the moment when neither screen is seen:
+                    // a bar that grows or shrinks would drag the screen along.
+                    AnimatedVisibility(
+                        vm.onTab && !typing && !side,
+                        enter = expandVertically(snap(FADE_OUT)) + fadeIn(tween(FADE_IN, FADE_START)),
+                        exit = shrinkVertically(snap(FADE_OUT)) + fadeOut(tween(FADE_OUT)),
+                    ) {
                         BottomTabs(vm)
                     }
                     if (!typing) SystemNavigationBar()
@@ -194,15 +169,21 @@ fun OditApp(vm: MainViewModel, actions: AppActions) {
     }
 }
 
-/** The screens themselves. A new one slides in over the old. */
+/**
+ * The screens themselves. The old one fades away, then the new one appears in its place. Nothing slides, grows
+ * or turns: movement in several directions at once was unpleasant to look at.
+ */
 @Composable
 private fun Screens(vm: MainViewModel, snackbar: SnackbarHostState, actions: AppActions, modifier: Modifier) {
     AnimatedContent(
         targetState = vm.screen,
         transitionSpec = {
-            val dir = direction(initialState, targetState)
-            (slideInHorizontally(tween(320)) { w -> dir * w / 5 } + fadeIn(tween(280)) + scaleIn(tween(320), initialScale = 0.985f))
-                .togetherWith(slideOutHorizontally(tween(240)) { w -> -dir * w / 8 } + fadeOut(tween(160)))
+            ContentTransform(
+                targetContentEnter = fadeIn(tween(FADE_IN, FADE_START, LinearOutSlowInEasing)),
+                initialContentExit = fadeOut(tween(FADE_OUT, easing = FastOutLinearInEasing)),
+                // Without this the frame around the screens would change its size with a movement of its own.
+                sizeTransform = null,
+            )
         },
         label = "screens",
         modifier = modifier,

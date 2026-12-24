@@ -149,122 +149,114 @@ fun ServiceScreen(vm: MainViewModel, snackbar: SnackbarHostState, onOpenUrl: (St
             identity?.let { carTitle(c, it) }?.let { Hint(it, color = Palette.Muted) }
 
             // ---- status
-            AppearIn(0) {
-                if (st.level == ServiceLevel.NOT_SET) {
-                    StatusCard(
-                        Tone.INFO, "Напомнянето не е настроено",
-                        "Въведете кога е било последното обслужване и през колко километра и месеца се прави — " +
-                            "приложението ще ви предупреди навреме. Ако таблото вече показва съобщение, въведете него.",
-                        icon = Icons.Filled.Build,
-                    ) {
-                        if (editing != Editor.PLAN) {
-                            PrimaryButton("Настрой", onClick = { editing = Editor.PLAN }, icon = Icons.Filled.Tune, modifier = Modifier.fillMaxWidth())
-                        }
+            if (st.level == ServiceLevel.NOT_SET) {
+                StatusCard(
+                    Tone.INFO, "Напомнянето не е настроено",
+                    "Въведете кога е било последното обслужване и през колко километра и месеца се прави — " +
+                        "приложението ще ви предупреди навреме. Ако таблото вече показва съобщение, въведете него.",
+                    icon = Icons.Filled.Build,
+                ) {
+                    if (editing != Editor.PLAN) {
+                        PrimaryButton("Настрой", onClick = { editing = Editor.PLAN }, icon = Icons.Filled.Tune, modifier = Modifier.fillMaxWidth())
                     }
-                } else {
-                    val tone = st.level.tone()
-                    StatusCard(
-                        tone,
-                        serviceLine(st),
-                        listOfNotNull(
-                            p.nextKm?.let { "При " + km(it) },
-                            p.nextDate?.let { "до " + day(it) },
-                        ).joinToString(" или ").replaceFirstChar { it.uppercase() } + " — каквото дойде първо." +
-                            if (st.kmLeft == null && p.nextKm != null) " Въведете пробега, за да се смятат и километрите." else "",
-                        icon = if (st.level == ServiceLevel.OK) Icons.Filled.CheckCircle else Icons.Filled.Build,
-                    ) {
-                        used(p)?.let { FlowBar(it, Modifier.fillMaxWidth(), color = tone.color) }
-                        if (p.dueKm != null || p.dueDate != null) {
-                            Hint("Следва съобщението на таблото.")
-                        }
+                }
+            } else {
+                val tone = st.level.tone()
+                StatusCard(
+                    tone,
+                    serviceLine(st),
+                    listOfNotNull(
+                        p.nextKm?.let { "При " + km(it) },
+                        p.nextDate?.let { "до " + day(it) },
+                    ).joinToString(" или ").replaceFirstChar { it.uppercase() } + " — каквото дойде първо." +
+                        if (st.kmLeft == null && p.nextKm != null) " Въведете пробега, за да се смятат и километрите." else "",
+                    icon = if (st.level == ServiceLevel.OK) Icons.Filled.CheckCircle else Icons.Filled.Build,
+                ) {
+                    used(p)?.let { FlowBar(it, Modifier.fillMaxWidth(), color = tone.color) }
+                    if (p.dueKm != null || p.dueDate != null) {
+                        Hint("Следва съобщението на таблото.")
                     }
                 }
             }
 
             // ---- odometer
-            AppearIn(1) {
-                InfoCard {
-                    CardTitle(Icons.Filled.Speed, "Километраж", Palette.Info)
-                    if (p.odoKm != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(km(p.odoKm), style = MaterialTheme.typography.headlineSmall)
-                            when (p.odoSource) {
-                                OdoSource.CAR -> Chip("от колата", Palette.Ok)
-                                OdoSource.ESTIMATE -> Chip("изчислен", Palette.Info)
-                                else -> Chip("въведен", Palette.Muted)
-                            }
+            InfoCard {
+                CardTitle(Icons.Filled.Speed, "Километраж", Palette.Info)
+                if (p.odoKm != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(km(p.odoKm), style = MaterialTheme.typography.headlineSmall)
+                        when (p.odoSource) {
+                            OdoSource.CAR -> Chip("от колата", Palette.Ok)
+                            OdoSource.ESTIMATE -> Chip("изчислен", Palette.Info)
+                            else -> Chip("въведен", Palette.Muted)
                         }
-                        p.odoDate?.let { Hint("Към " + day(it)) }
                     }
-                    Hint(
-                        when {
-                            vm.serviceCarConnected && vm.carHasOdometer -> "Колата съобщава километража си по OBD — обновява се при всяко свързване."
-                            p.odoSource == OdoSource.ESTIMATE ->
-                                "Въведеният пробег плюс изминатото според компютъра на двигателя. Сверявайте го понякога с таблото."
-                            vm.serviceCarConnected && vm.distanceCounter != null ->
-                                "Колата не съобщава километража, но брои изминатото — въведете пробега от таблото веднъж и " +
-                                    "приложението ще го движи само при всяко свързване."
-                            p.odoKm == null -> "Въведете пробега от таблото."
-                            else -> "Тази кола не съобщава километраж по OBD — обновявайте го от таблото."
-                        },
+                    p.odoDate?.let { Hint("Към " + day(it)) }
+                }
+                Hint(
+                    when {
+                        vm.serviceCarConnected && vm.carHasOdometer -> "Колата съобщава километража си по OBD — обновява се при всяко свързване."
+                        p.odoSource == OdoSource.ESTIMATE ->
+                            "Въведеният пробег плюс изминатото според компютъра на двигателя. Сверявайте го понякога с таблото."
+                        vm.serviceCarConnected && vm.distanceCounter != null ->
+                            "Колата не съобщава километража, но брои изминатото — въведете пробега от таблото веднъж и " +
+                                "приложението ще го движи само при всяко свързване."
+                        p.odoKm == null -> "Въведете пробега от таблото."
+                        else -> "Тази кола не съобщава километраж по OBD — обновявайте го от таблото."
+                    },
+                )
+                if (editing == Editor.ODO) {
+                    NumberForm(
+                        text = "Километрите от таблото в момента.",
+                        label = "Километри",
+                        initial = p.odoKm,
+                        onSave = { it?.let { k -> vm.setOdometer(k) }; editing = null },
+                        onCancel = { editing = null },
                     )
-                    if (editing == Editor.ODO) {
-                        NumberForm(
-                            text = "Километрите от таблото в момента.",
-                            label = "Километри",
-                            initial = p.odoKm,
-                            onSave = { it?.let { k -> vm.setOdometer(k) }; editing = null },
-                            onCancel = { editing = null },
-                        )
-                    } else {
-                        SecondaryButton(
-                            if (p.odoKm == null) "Въведи пробега" else "Обнови пробега",
-                            onClick = { editing = Editor.ODO },
-                            icon = Icons.Filled.Speed,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                } else {
+                    SecondaryButton(
+                        if (p.odoKm == null) "Въведи пробега" else "Обнови пробега",
+                        onClick = { editing = Editor.ODO },
+                        icon = Icons.Filled.Speed,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
 
             // ---- what the cluster says
-            AppearIn(2) {
-                InfoCard {
-                    CardTitle(Icons.Filled.Dashboard, "Съобщение на таблото", Palette.Accent)
-                    Hint(
-                        "Ако таблото показва „SERVICE DUE IN 30 DAYS“, „Обслужване след 1500 км“ или подобно, въведете го — " +
-                            "напомнянето ще следва таблото. Стандартният OBD не дава достъп до брояча в таблото.",
-                    )
-                    if (editing == Editor.CLUSTER) {
-                        ClusterForm(p.odoKm != null, onSave = { d, k -> vm.setFromCluster(d, k); editing = null }, onCancel = { editing = null })
-                    } else {
-                        SecondaryButton("Въведи от таблото", onClick = { editing = Editor.CLUSTER }, icon = Icons.Filled.Dashboard, modifier = Modifier.fillMaxWidth())
-                    }
-                    if (p.dueKm != null || p.dueDate != null) {
-                        LinkButton("Махни съобщението на таблото", onClick = { vm.clearClusterValues() }, color = Palette.Muted)
-                    }
+            InfoCard {
+                CardTitle(Icons.Filled.Dashboard, "Съобщение на таблото", Palette.Accent)
+                Hint(
+                    "Ако таблото показва „SERVICE DUE IN 30 DAYS“, „Обслужване след 1500 км“ или подобно, въведете го — " +
+                        "напомнянето ще следва таблото. Стандартният OBD не дава достъп до брояча в таблото.",
+                )
+                if (editing == Editor.CLUSTER) {
+                    ClusterForm(p.odoKm != null, onSave = { d, k -> vm.setFromCluster(d, k); editing = null }, onCancel = { editing = null })
+                } else {
+                    SecondaryButton("Въведи от таблото", onClick = { editing = Editor.CLUSTER }, icon = Icons.Filled.Dashboard, modifier = Modifier.fillMaxWidth())
+                }
+                if (p.dueKm != null || p.dueDate != null) {
+                    LinkButton("Махни съобщението на таблото", onClick = { vm.clearClusterValues() }, color = Palette.Muted)
                 }
             }
 
             // ---- interval
-            AppearIn(3) {
-                InfoCard {
-                    CardTitle(Icons.Filled.Event, "Интервал", Palette.Primary)
-                    KeyValue("На всеки", km(p.intervalKm) + " или " + months(p.intervalMonths))
-                    KeyValue(
-                        "Последно",
-                        when {
-                            p.lastKm != null && p.lastDate != null -> km(p.lastKm) + ", " + day(p.lastDate)
-                            p.lastKm != null -> km(p.lastKm)
-                            p.lastDate != null -> day(p.lastDate)
-                            else -> "не е въведено"
-                        },
-                    )
-                    if (editing == Editor.PLAN) {
-                        PlanForm(p, guide, onSave = { a, b, d, e -> vm.saveServiceSettings(a, b, d, e); editing = null }, onCancel = { editing = null })
-                    } else {
-                        SecondaryButton("Настрой", onClick = { editing = Editor.PLAN }, icon = Icons.Filled.Tune, modifier = Modifier.fillMaxWidth())
-                    }
+            InfoCard {
+                CardTitle(Icons.Filled.Event, "Интервал", Palette.Primary)
+                KeyValue("На всеки", km(p.intervalKm) + " или " + months(p.intervalMonths))
+                KeyValue(
+                    "Последно",
+                    when {
+                        p.lastKm != null && p.lastDate != null -> km(p.lastKm) + ", " + day(p.lastDate)
+                        p.lastKm != null -> km(p.lastKm)
+                        p.lastDate != null -> day(p.lastDate)
+                        else -> "не е въведено"
+                    },
+                )
+                if (editing == Editor.PLAN) {
+                    PlanForm(p, guide, onSave = { a, b, d, e -> vm.saveServiceSettings(a, b, d, e); editing = null }, onCancel = { editing = null })
+                } else {
+                    SecondaryButton("Настрой", onClick = { editing = Editor.PLAN }, icon = Icons.Filled.Tune, modifier = Modifier.fillMaxWidth())
                 }
             }
 
@@ -292,7 +284,7 @@ fun ServiceScreen(vm: MainViewModel, snackbar: SnackbarHostState, onOpenUrl: (St
 
             // ---- reset the cluster
             SectionTitle("Нулиране на таблото")
-            AppearIn(4) { GuideCard(guide, onOpenUrl) }
+            GuideCard(guide, onOpenUrl)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (g in ResetGuide.all) {
                     Pill(g.title.substringBefore(" (").substringBefore(" —").tidy(), g.id == guide.id) { guideId = g.id }

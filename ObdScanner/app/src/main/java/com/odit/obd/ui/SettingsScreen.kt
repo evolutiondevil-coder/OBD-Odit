@@ -97,11 +97,9 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, actions: AppA
 
             // ---- themes
             SectionTitle("Тема")
-            AppearIn(0) {
-                InfoCard {
-                    CardTitle(Icons.Filled.ColorLens, "Вид на приложението", Palette.Accent)
-                    for (mode in ThemeMode.entries) ThemeRow(mode, vm.themeMode == mode) { vm.chooseTheme(mode) }
-                }
+            InfoCard {
+                CardTitle(Icons.Filled.ColorLens, "Вид на приложението", Palette.Accent)
+                for (mode in ThemeMode.entries) ThemeRow(mode, vm.themeMode == mode) { vm.chooseTheme(mode) }
             }
 
             SectionTitle("Интернет")
@@ -109,65 +107,61 @@ fun SettingsScreen(vm: MainViewModel, snackbar: SnackbarHostState, actions: AppA
 
             // ---- what's new
             SectionTitle("Какво ново")
-            AppearIn(1) {
-                InfoCard {
-                    CardTitle(Icons.Filled.NewReleases, "Последни версии", Palette.Primary)
-                    val shown = if (allReleases) Changelog.releases else Changelog.releases.take(2)
-                    shown.forEachIndexed { i, r -> ReleaseBlock(r, latest = i == 0) }
-                    if (Changelog.releases.size > 2) {
-                        LinkButton(
-                            if (allReleases) "Покажи по-малко" else "Всички версии",
-                            onClick = { allReleases = !allReleases },
-                        )
-                    }
+            InfoCard {
+                CardTitle(Icons.Filled.NewReleases, "Последни версии", Palette.Primary)
+                val shown = if (allReleases) Changelog.releases else Changelog.releases.take(2)
+                shown.forEachIndexed { i, r -> ReleaseBlock(r, latest = i == 0) }
+                if (Changelog.releases.size > 2) {
+                    LinkButton(
+                        if (allReleases) "Покажи по-малко" else "Всички версии",
+                        onClick = { allReleases = !allReleases },
+                    )
                 }
             }
 
             // ---- about
             SectionTitle("За приложението")
-            AppearIn(2) {
-                InfoCard {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Image(
-                            painterResource(com.odit.obd.R.drawable.odit_logo),
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)),
-                        )
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Check OBD", style = MaterialTheme.typography.headlineSmall)
-                            Chip("Версия $version", Palette.Primary)
-                        }
+            InfoCard {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Image(
+                        painterResource(com.odit.obd.R.drawable.odit_logo),
+                        contentDescription = null,
+                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)),
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Check OBD", style = MaterialTheme.typography.headlineSmall)
+                        Chip("Версия $version", Palette.Primary)
                     }
-                    Text(
-                        "Диагностика на автомобила през OBD2 адаптер — направено за MUCAR BT200 в режим ELM327, работи " +
-                            "и с други ELM327 адаптери.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        "Грешки на двигателя и модулите, изтриване, данни на живо, готовност, замразени данни, VIN, " +
-                            "гараж и напомняне за обслужване.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Palette.Muted,
-                    )
-                    CardDivider()
-                    InfoLine(
-                        Icons.Filled.Lock, Palette.Ok, "Поверителност",
-                        "Данните остават само на телефона. Без реклами, без регистрация, без проследяване.",
-                    )
-                    InfoLine(
-                        Icons.Filled.Public, Palette.Info, "Интернет",
-                        "Само ако е включена „Онлайн помощ“ или проверката за нова версия.",
-                    )
-                    InfoLine(
-                        Icons.Filled.Storage, Palette.Accent, "Източници на данни",
-                        "Кодове на VW: проектът jseobd (лиценз\u00A0MIT). Данни по VIN: NHTSA\u00A0vPIC (по желание).",
-                    )
-                    InfoLine(
-                        Icons.Filled.Block, Palette.Muted, "Какво не може",
-                        "Сервизни нулирания по OBD, адаптации, кодиране и тестове на компоненти — за тях трябват " +
-                            "защитените протоколи и базите данни на всяка марка.",
-                    )
                 }
+                Text(
+                    "Диагностика на автомобила през OBD2 адаптер — направено за MUCAR BT200 в режим ELM327, работи " +
+                        "и с други ELM327 адаптери.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    "Грешки на двигателя и модулите, изтриване, данни на живо, готовност, замразени данни, VIN, " +
+                        "гараж и напомняне за обслужване.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Palette.Muted,
+                )
+                CardDivider()
+                InfoLine(
+                    Icons.Filled.Lock, Palette.Ok, "Поверителност",
+                    "Данните остават само на телефона. Без реклами, без регистрация, без проследяване.",
+                )
+                InfoLine(
+                    Icons.Filled.Public, Palette.Info, "Интернет",
+                    "Само ако е включена „Онлайн помощ“ или проверката за нова версия.",
+                )
+                InfoLine(
+                    Icons.Filled.Storage, Palette.Accent, "Източници на данни",
+                    "Кодове на VW: проектът jseobd (лиценз\u00A0MIT). Данни по VIN: NHTSA\u00A0vPIC (по желание).",
+                )
+                InfoLine(
+                    Icons.Filled.Block, Palette.Muted, "Какво не може",
+                    "Сервизни нулирания по OBD, адаптации, кодиране и тестове на компоненти — за тях трябват " +
+                        "защитените протоколи и базите данни на всяка марка.",
+                )
             }
             Box(Modifier.padding(bottom = 16.dp))
         }
