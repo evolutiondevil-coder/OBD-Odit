@@ -289,16 +289,30 @@ class ObdSession(
             runCatching { elm.send("ATST19", 2_000) }
             shortWait = true
         }
-        val lines = sendToCar(cmd, 3_000).lines
+        val lines = sendToCar(cmd, patience(3_000)).lines
         val reply = ObdReply(lines, ResponseParser.parse(lines, protocol), ElmErrors.find(lines))
         if (shortWait && reply.noData) {
             normalWait()
-            val again = sendToCar(cmd, 3_000).lines
+            val again = sendToCar(cmd, patience(3_000)).lines
             val second = ObdReply(again, ResponseParser.parse(again, protocol), ElmErrors.find(again))
             if (!second.noData) needsLongWait = true
             return second
         }
         return reply
+    }
+
+    /**
+     * How long to wait for the adapter. On the K-line any request may start with a new wake-up of the car,
+     * and that alone takes about 5 s (real Golf IV log: the first live value after a module scan was given
+     * up after 3 s, while the adapter was still waking the engine unit).
+     */
+    private fun patience(timeoutMs: Long) = if (isKLine(protocol)) maxOf(timeoutMs, K_LINE_TIMEOUT_MS) else timeoutMs
+
+    /** Whether the car still answers: the ignition may have been switched off since connecting. */
+    suspend fun awake(): Boolean = try {
+        request("0100").positive(0x01).isNotEmpty()
+    } catch (e: ElmTimeoutException) {
+        false
     }
 
     private suspend fun normalWait() {
@@ -309,7 +323,7 @@ class ObdSession(
     suspend fun request(cmd: String, timeoutMs: Long = 5_000): ObdReply {
         if (adapterDirty) restoreObdDefaults()
         if (shortWait) normalWait()
-        var lines = sendToCar(cmd, timeoutMs).lines
+        var lines = sendToCar(cmd, patience(timeoutMs)).lines
         if (ElmErrors.find(lines) == "BUS INIT ERROR" && isKLine(protocol)) {
             // The adapter lost the link and could not wake the unit again. A unit that was in a
             // session ignores wake-ups until the session times out (5 s), so wait that out once.
@@ -317,7 +331,7 @@ class ObdSession(
             val wait = if (busy != null) (P3_WAIT_MS - elapsed(busy)).coerceIn(1_000, P3_WAIT_MS) else P3_WAIT_MS
             note("K-line: събуждането не успя, нов опит след ${wait / 1000.0} с")
             pause(wait)
-            lines = sendToCar(cmd, timeoutMs).lines
+            lines = sendToCar(cmd, patience(timeoutMs)).lines
         }
         val error = ElmErrors.find(lines)
         val messages = ResponseParser.parse(lines, protocol)
@@ -326,7 +340,7 @@ class ObdSession(
 
     /** Raw request for the module scanner (no automatic restore). */
     internal suspend fun rawRequest(cmd: String, timeoutMs: Long = 2_000): ObdReply {
-        val lines = sendToCar(cmd, timeoutMs).lines
+        val lines = sendToCar(cmd, patience(timeoutMs)).lines
         return ObdReply(lines, ResponseParser.parse(lines, protocol), ElmErrors.find(lines))
     }
 
@@ -409,7 +423,7 @@ class ObdSession(
             // Before CAN a unit without codes may stay silent; the count it reports in 01 01 settles it.
             val r = readiness()
             if (r == null || r.milOn || r.dtcCount > 0) {
-                throw IOException("Колата не отговори на заявката за грешки, затова не може да се каже дали има. Опитайте отново.")
+                throw IOException("Колата не отговори на заявката за грешки, затова не може да се каже дали има. Проверете дали контактът е включен и опитайте отново.")
             }
         }
         val result = mutableListOf<EcuDtc>()
@@ -511,13 +525,20 @@ class ObdSession(
         return Readiness.decode(d[0], d[1], d[2], d[3])
     }
 
+    /** The stored freeze frame, or null when the car has none. Throws when the car does not answer at all. */
     suspend fun freezeFrame(): FreezeFrame? {
         val supported = supportedPids(2)
-        if (supported.isEmpty()) return null
+        if (supported.isEmpty()) {
+            if (!awake()) throw IOException(CAR_SILENT)
+            return null
+        }
         var dtc: String? = null
         if (0x02 in supported) {
             val m = preferEngine(request("020200").positive(0x02).filter { it.data.size >= 5 && it.data[1] == 0x02 })
-            if (m != null && (m.data[3] != 0 || m.data[4] != 0)) dtc = Dtc.decode(m.data[3], m.data[4])
+            // Code 00 00 = nothing is stored (SAE J1979). The other values are then not there either: the
+            // real Clio IV and Honda CR-V left up to 14 more requests without an answer.
+            if (m != null && m.data[3] == 0 && m.data[4] == 0) return null
+            if (m != null) dtc = Dtc.decode(m.data[3], m.data[4])
         }
         val values = mutableListOf<Pair<PidDef, String>>()
         for (pid in supported) {
@@ -561,6 +582,11 @@ class ObdSession(
     companion object {
         /** A unit leaves its K-line session 5 s (P3max) after the last message; plus a margin. */
         const val P3_WAIT_MS = 5_500L
+
+        /** A wake-up on the K-line (about 5 s) and the answer after it. */
+        const val K_LINE_TIMEOUT_MS = 9_000L
+
+        const val CAR_SILENT = "Колата не отговаря. Включете контакта и опитайте отново."
 
         private val QUICK_CAN = listOf(ObdProtocol.CAN_11_500, ObdProtocol.CAN_29_500, ObdProtocol.CAN_11_250, ObdProtocol.CAN_29_250)
 

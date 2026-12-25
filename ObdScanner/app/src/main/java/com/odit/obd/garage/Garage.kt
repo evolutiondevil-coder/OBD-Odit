@@ -55,6 +55,11 @@ data class CarRecord(
     /** Inspection, insurance, vignette... */
     val deadlines: Deadlines = Deadlines(),
 ) {
+    /** Nothing was ever kept for it: made just by connecting. */
+    val untouched: Boolean
+        get() = title == null && user.isEmpty && online == null && modules.isEmpty() && history.isEmpty() &&
+            service == ServicePlan() && deadlines.dates.isEmpty()
+
     /** The last full check before [time] (to compare a new one with). */
     fun lastCheck(before: Long = Long.MAX_VALUE): ScanRecord? =
         history.lastOrNull { it.kind == ScanRecord.CHECK && it.time < before }

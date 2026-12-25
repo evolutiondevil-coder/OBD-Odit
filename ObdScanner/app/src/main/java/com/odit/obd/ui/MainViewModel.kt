@@ -46,6 +46,7 @@ import com.odit.obd.data.DataPacks
 import com.odit.obd.data.PackUpdater
 import com.odit.obd.obd.DtcDatabase
 import com.odit.obd.data.PackInfo
+import com.odit.obd.check.BatteryTest
 import com.odit.obd.check.CheckStep
 import com.odit.obd.check.HealthResult
 import com.odit.obd.garage.CarRecord
@@ -198,9 +199,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var adapterReport by mutableStateOf<AdapterReport?>(null)
         private set
 
-    /** VINs typed earlier for cars used with this adapter (offered as one-tap choices). */
-    var vinSuggestions by mutableStateOf<List<String>>(emptyList())
-        private set
     var overview by mutableStateOf(Overview())
         private set
     var dtc by mutableStateOf(DtcUi())
@@ -245,6 +243,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** All cars in the garage (real ones, not demo cars). */
     var garageCars by mutableStateOf<List<CarRecord>>(emptyList())
         private set
+
+    /**
+     * Garage cars this one may be, for a car that did not say its VIN: those that talk the same way first,
+     * then those whose VIN had to be given by hand before, then the ones seen last.
+     */
+    val vinChoices: List<CarRecord>
+        get() = garageCars.filter { it.vin != null && it.vin != overview.vin }.sortedWith(
+            compareByDescending<CarRecord> { sameProtocol(it) }.thenByDescending { it.vinManual }.thenByDescending { it.lastSeen },
+        )
+
+    /** The connected car uses the protocol this garage car was read with. */
+    fun sameProtocol(c: CarRecord): Boolean = protocol != null && c.protocol == protocol?.code
 
     private suspend fun reloadPacks() {
         data = withContext(Dispatchers.IO) { runCatching { DataPacks.load(packs) }.getOrDefault(DataPacks.EMPTY) }
@@ -642,7 +652,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .apply()
     }
 
-    private suspend fun connectVehicle(s: ObdSession) {
+    /** [before]: the protocol of the car whose link was lost, when this gets it back. */
+    private suspend fun connectVehicle(s: ObdSession, before: ObdProtocol? = null) {
         vehicleError = null
         connectDiagnosis = null
         work = "Свързване с автомобила…"
@@ -657,6 +668,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }.orEmpty()
             val p = s.connectVehicle(if (demo) null else preferred, known) { step -> work = step }
             protocol = p
+            // A VIN given by hand belongs to one car. When another kind of link comes back, the adapter is in another car.
+            if (before != null && p != before && !(ObdSession.isKLine(p) && ObdSession.isKLine(before))) {
+                sessionManualVin = null
+                picked = null
+            }
             connectAttempts = s.attempts
             if (!demo) prefs.edit().putString("protocol", p.code.toString()).apply()
             work = "Четене на данни за автомобила…"
@@ -664,11 +680,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             log.note("кола: ${vehicle.shortName.ifBlank { "неизвестна" }}, VIN ${overview.vin ?: "няма"}, протокол ${p.code}")
         } catch (e: VehicleNotRespondingException) {
             connectAttempts = s.attempts
+            // Not the one of the car before: it must not be written to a car chosen now.
+            protocol = null
             val voltage = runCatching { s.batteryVoltage() }.getOrNull()
             overview = overview.copy(voltage = voltage)
             connectDiagnosis = diagnose(s.attempts, voltage)
             vehicleError = e.message
-            refreshVinSuggestions()
         } catch (e: TransportException) {
             connectionLost(e)
         } finally {
@@ -704,19 +721,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = session ?: return
         if (opJob?.isActive == true || connectJob?.isActive == true) return
         opJob = viewModelScope.launch {
+            val before = car?.id
             connectVehicle(s)
+            // It is another car than the one shown while nothing answered.
+            if (vehicleReady && before != null && car?.id != before) { forgetReadings(); live.reset() }
             resumeLive()
         }
     }
 
-    private suspend fun loadOverview(s: ObdSession) {
+    /** [sameCar]: the car is known already, this only reads it again. */
+    private suspend fun loadOverview(s: ObdSession, sameCar: Boolean = false) {
         val voltage = soft { s.batteryVoltage() }
-        val report = soft { VinReader(s).read(modules.modules) } ?: VinReport.EMPTY
+        val report = readVin(s, sameCar)
         val r = soft { s.readiness() }
         overview = overview.copy(voltage = voltage, readiness = r)
         applyVin(report)
         soft { readDistance(s) }
         remindService()
+    }
+
+    /**
+     * Who the car is. Read again over the same link, silence (the ignition was switched off meanwhile) does
+     * not take back the VIN the car gave before.
+     */
+    private suspend fun readVin(s: ObdSession, sameCar: Boolean): VinReport {
+        val now = soft { VinReader(s).read(modules.modules) } ?: VinReport.EMPTY
+        return if (sameCar && now.vin == null && overview.vinReport.vin != null) overview.vinReport else now
     }
 
     private var serviceReminded = false
@@ -862,22 +892,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         null
     }
 
-    /** Key under which per-car data is stored before the garage knows the car. */
-    private val carKey: String
-        get() = if (demo) "demo:${demoScenario?.name}" else (lastDevice?.address ?: "unknown")
-
     /** VIN typed for the car connected now. It is not kept for the adapter: the next car may be another one. */
     private var sessionManualVin: String? = null
 
     private fun manualVin(): String? = sessionManualVin
 
-    private fun refreshVinSuggestions() {
-        val adapter = if (demo) "demo" else lastDevice?.address
-        val fromGarage = runCatching { garage.all() }.getOrDefault(emptyList())
-            .filter { it.vinManual && it.vin != null && it.adapter == adapter }.mapNotNull { it.vin }
-        // Version 1.1 kept one typed VIN per adapter.
-        val legacy = prefs.getString("manualVin:$carKey", null)
-        vinSuggestions = (fromGarage + listOfNotNull(legacy)).distinct().filter { it != overview.vin }.take(3)
+    /** The garage entry chosen by hand, and what was in it before (null when it is new). */
+    private var picked: Pair<String, CarRecord?>? = null
+
+    /**
+     * The VIN given by hand was of another car: that one gets back the protocol and the date it had, and an
+     * entry made only by a mistyped number goes away.
+     */
+    private fun undoPick() {
+        val (id, was) = picked ?: return
+        picked = null
+        val now = garage.get(id) ?: return
+        if (was != null) {
+            runCatching { garage.save(now.copy(adapter = was.adapter, protocol = was.protocol, lastSeen = was.lastSeen, vinManual = was.vinManual)) }
+        } else if (now.untouched) {
+            runCatching { garage.delete(id) }
+        }
+        refreshGarage()
     }
 
     private fun applyVin(report: VinReport) {
@@ -889,15 +925,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             vinManual = report.vin == null && manual != null,
         )
         attachCar(vin)
-        if (report.vin == null && manual != null) updateCar { it.copy(vinManual = true) }
-        refreshVinSuggestions()
+        // Chosen by mistake for another car once, it stops counting as "typed" when the car says it itself.
+        if (vin != null && car?.vinManual != overview.vinManual) updateCar { it.copy(vinManual = overview.vinManual) }
+    }
+
+    /** It is another car than the one shown: forgets who it is, so that the VIN can be given again. */
+    fun chooseAnotherCar() {
+        if (busy != null) return
+        val typed = sessionManualVin != null
+        sessionManualVin = null
+        undoPick()
+        if (vehicleReady) {
+            applyVin(overview.vinReport)
+            return
+        }
+        // Not answering: the VIN on screen is of the car before (the adapter was moved), or was given by hand.
+        overview = Overview(voltage = overview.voltage)
+        car = null
+        distanceCounter = null
+        carHasOdometer = false
+        if (!typed) { forgetReadings(); live.reset() }
+        recomputeVehicle()
     }
 
     /** Finds or creates the garage entry for the connected car and refreshes what is known about it. */
     private fun attachCar(vin: String?) {
         val adapter = if (demo) "demo" else lastDevice?.address
         val id = vin?.let { CarRecord.idForVin(it) } ?: adapter?.let { CarRecord.idForAdapter(it) } ?: return
-        val existing = garage.get(id)
+        // In the demo a car picked from the real garage is copied: the demo never changes the real one.
+        val existing = garage.get(id) ?: if (demo) realGarage.get(id) else null
         val record = (existing ?: CarRecord(id, vin, if (vin == null) "Автомобил без VIN" else null, adapter)).copy(
             adapter = adapter,
             protocol = protocol?.code ?: existing?.protocol,
@@ -964,14 +1020,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val vin = input.trim().uppercase().replace(" ", "")
         if (vin.isEmpty()) {
             sessionManualVin = null
+            undoPick()
             applyVin(overview.vinReport)
             return null
         }
         if (!VinParser.isValidFormat(vin)) {
             return "VIN трябва да е точно 17 знака: цифри и латински букви без I, O и Q."
         }
+        if (vin != sessionManualVin) {
+            undoPick()
+            val id = CarRecord.idForVin(vin)
+            picked = id to garage.get(id)
+        }
         sessionManualVin = vin
+        val unnamed = car?.takeIf { it.vin == null }?.id
         applyVin(overview.vinReport)
+        // The entry "Автомобил без VIN" made while connecting is not needed any more, unless something is kept in it.
+        if (unnamed != null && garage.get(unnamed)?.untouched == true) {
+            runCatching { garage.delete(unnamed) }
+            refreshGarage()
+        }
         return null
     }
 
@@ -999,7 +1067,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     fun refreshOverview() {
-        op("Обновяване…") { s -> loadOverview(s) }
+        op("Обновяване…") { s ->
+            loadOverview(s, sameCar = true)
+            if (overview.readiness == null && !s.awake()) message = ObdSession.CAR_SILENT
+        }
     }
 
     fun disconnect() {
@@ -1027,7 +1098,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         connectAttempts = emptyList()
         adapterReport = null
         sessionManualVin = null
-        vinSuggestions = emptyList()
+        picked = null
         overview = Overview()
         vehicle = VehicleIdentity.UNKNOWN
         car = null
@@ -1083,13 +1154,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         conn = ConnState.Reconnecting(1)
         connectJob = viewModelScope.launch {
             val before = car?.id
+            val beforeProtocol = protocol
             for (attempt in 1..RECONNECT_TRIES) {
                 conn = ConnState.Reconnecting(attempt)
                 delay(1_500L * attempt)
                 if (openLink(t, 15_000) { } != null) continue
                 val s = session ?: continue
                 conn = ConnState.Connected
-                connectVehicle(s)
+                connectVehicle(s, beforeProtocol)
                 // The adapter may have been moved to another car meanwhile: nothing of the old one stays.
                 if (car?.id != before) { forgetReadings(); live.reset() }
                 if (vehicleReady) {
@@ -1197,7 +1269,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             clearNotice = notice
-            message = notice.title
             check = CheckUi() // its result speaks of the codes before
             if (result.ok && gone > 0) addHistory(ScanRecord.CLEAR, before.filter { it !in after }, "OBD")
 
@@ -1215,7 +1286,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
-            loadOverview(s)
+            loadOverview(s, sameCar = true)
             // Cleared from the home screen: show the result where the list is.
             if (screen == Screen.HOME) open(Screen.DTC)
         }
@@ -1333,11 +1404,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         battery = run
         val started = op("Четене на напрежението…") { s ->
             var n = 0
+            val slow = vehicleReady && ObdSession.isKLine(s.protocol)
             while (true) {
                 val v = s.batteryVoltage()
                 // Now and then the car is asked whether the engine turns: the voltage alone cannot tell an
-                // engine without charging from one that did not start.
-                val running = if (++n % 8 == 0 && vehicleReady) (soft { s.readPid(0x0C) } ?: 0.0) > 300 else null
+                // engine without charging from one that did not start. On the K-line that question takes half a
+                // second or more, long enough to miss the dip while cranking: ask rarely until it was seen.
+                val every = if (slow && run.phase == BatteryTest.Phase.REST && run.results.none { it.cranking }) 40 else 8
+                val running = if (++n % every == 0 && vehicleReady) (soft { s.readPid(0x0C) } ?: 0.0) > 300 else null
                 if (v != null) run.add(android.os.SystemClock.elapsedRealtime(), v, running)
                 delay(if (v == null) 500 else 120)
             }
@@ -1477,13 +1551,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 else -> ClearNotice(false, if (back.size == 1) "Грешката се върна веднага" else "Грешките се върнаха веднага (${back.size})", details.joinToString("\n"))
             }
             clearNotice = notice
-            message = notice.title
             check = CheckUi() // its result speaks of the codes before
 
             // The engine list (OBD) and the lamp status are now out of date too.
             dtc = DtcUi()
             freeze = Loadable()
-            if (s.vehicleConnected) loadOverview(s)
+            if (s.vehicleConnected) loadOverview(s, sameCar = true)
         }
     }
 
@@ -1517,7 +1590,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         readiness = readiness.copy(loading = true, error = null)
         if (!op("Четене на мониторите…", onError = { readiness = Loadable(error = it) }) { s ->
             val r = s.readiness()
-            readiness = if (r == null) Loadable(error = "Автомобилът не върна данни за готовност.") else Loadable(data = r)
+            readiness = when {
+                r != null -> Loadable(data = r)
+                s.awake() -> Loadable(error = "Автомобилът не върна данни за готовност.")
+                else -> Loadable(error = ObdSession.CAR_SILENT)
+            }
             if (r != null) overview = overview.copy(readiness = r)
         }) readiness = readiness.copy(loading = false)
     }
@@ -1537,7 +1614,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun loadInfo() {
         info = info.copy(loading = true, error = null)
         if (!op("Четене на информацията…", onError = { info = Loadable(error = it) }) { s ->
-            applyVin(VinReader(s).read(modules.modules))
+            applyVin(readVin(s, sameCar = true))
             val voltage = s.batteryVoltage()
             if (voltage != null) overview = overview.copy(voltage = voltage)
             info = Loadable(data = InfoData(overview.vin, s.identities()))

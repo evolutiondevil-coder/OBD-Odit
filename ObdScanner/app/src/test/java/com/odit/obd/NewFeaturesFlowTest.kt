@@ -129,6 +129,24 @@ class NewFeaturesFlowTest : UiTest() {
         waitForText("P0301")
     }
 
+    /** On the K-line a question to the car takes long enough to miss the dip while cranking. */
+    @Test
+    fun batteryTestOnKLineRarelyAsksTheCar() {
+        answerIntro(false)
+        val asked = listOf('6', '3').map { protocol ->
+            val sim = SimulatedElm(protocol, clock = { android.os.SystemClock.elapsedRealtime() })
+            compose.runOnUiThread { vm.disconnect(); vm.connectForTest { sim } }
+            until("връзка") { vm.vehicleReady && vm.busy == null }
+            sim.requests.clear()
+            compose.runOnUiThread { vm.open(Screen.BATTERY) }
+            until("показания") { (vm.battery?.readings ?: 0) >= 36 }
+            compose.runOnUiThread { vm.back() }
+            until("край") { vm.busy == null }
+            sim.requests.count { it == "010C" }
+        }
+        assertTrue("CAN: ${asked[0]}, K-line: ${asked[1]}", asked[0] >= 4 && asked[1] < asked[0])
+    }
+
     /** A dropped Bluetooth link comes back by itself and the screen keeps what it shows. */
     @Test
     fun droppedLinkIsRestored() {

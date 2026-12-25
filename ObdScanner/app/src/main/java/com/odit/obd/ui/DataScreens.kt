@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -217,10 +218,10 @@ fun InfoScreen(vm: MainViewModel, snackbar: SnackbarHostState, onExportLog: () -
                     vinOrigin(vm.overview, vm.modules.modules)?.let { KeyValue("Източник", it) }
                     VehicleRows(vm.vehicle, showSources = true)
                     KeyValue("Протокол", vm.protocol?.title ?: "—")
-                    if (vm.overview.vin == null || vm.overview.vinManual) {
-                        LinkButton("Въведи VIN ръчно", onClick = { editVin = true })
-                    } else {
-                        Chip("VIN от автомобила е намерен", Palette.Ok)
+                    when {
+                        vm.overview.vin == null -> DisableSelection { VinInlineEntry(vm, "Въведете VIN или изберете колата от гаража:") }
+                        vm.overview.vinManual -> LinkButton("Промени VIN", onClick = { editVin = true })
+                        else -> Chip("VIN от автомобила е намерен", Palette.Ok)
                     }
                 }
                 val sources = vm.overview.vinReport.found

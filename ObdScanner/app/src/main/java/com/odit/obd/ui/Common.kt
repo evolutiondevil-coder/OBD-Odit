@@ -1,6 +1,7 @@
 package com.odit.obd.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -62,7 +63,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -143,6 +143,22 @@ fun AppBackground(content: @Composable BoxScope.() -> Unit) {
 /** Standard page: title bar with a round back button, an animated busy strip and the snackbar. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun MessageHost(snackbar: SnackbarHostState) {
+    // Only fades, like everything else that comes and goes (Material's own host also grows it).
+    Crossfade(snackbar.currentSnackbarData, animationSpec = tween(200), label = "message") { data ->
+        if (data != null) {
+            Snackbar(
+                snackbarData = data,
+                shape = RoundedCornerShape(18.dp),
+                // The colours turned round: it stands out over the cards in both themes.
+                containerColor = Palette.Text,
+                contentColor = Palette.BackgroundTop,
+            )
+        }
+    }
+}
+
+@Composable
 fun Page(
     title: String,
     busy: String?,
@@ -153,17 +169,7 @@ fun Page(
 ) {
     Scaffold(
         containerColor = Color.Transparent,
-        snackbarHost = {
-            SnackbarHost(snackbar) { data ->
-                Snackbar(
-                    snackbarData = data,
-                    shape = RoundedCornerShape(18.dp),
-                    containerColor = Palette.SurfaceHigh,
-                    contentColor = Palette.Text,
-                    actionColor = Palette.Primary,
-                )
-            }
-        },
+        snackbarHost = { MessageHost(snackbar) },
         topBar = {
             // Not see-through: lists scroll under the bar, and their text must not show behind the title.
             Column(

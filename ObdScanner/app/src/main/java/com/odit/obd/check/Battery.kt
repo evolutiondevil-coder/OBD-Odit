@@ -42,7 +42,7 @@ class BatteryTest {
 
     enum class Phase { REST, CRANKING, CHARGING }
 
-    data class Result(val title: String, val value: Double, val state: BatteryState)
+    data class Result(val title: String, val value: Double, val state: BatteryState, val cranking: Boolean = false)
 
     var phase = Phase.REST
         private set
@@ -126,7 +126,7 @@ class BatteryTest {
     val results: List<Result>
         get() = listOfNotNull(
             rest?.takeIf { before.size >= MIN_SAMPLES }?.let { Result("При изгасен двигател", it, Battery.judge(it, false)) },
-            lowest?.let { Result("При палене (най-ниско)", it, judgeCranking(it)) },
+            lowest?.let { Result("При палене (най-ниско)", it, judgeCranking(it), cranking = true) },
             charging?.takeIf { after.size >= MIN_SAMPLES }?.let { Result("При работещ двигател", it, Battery.judge(it, true)) },
         )
 

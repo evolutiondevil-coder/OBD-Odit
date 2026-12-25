@@ -208,10 +208,14 @@ private fun NoCarCard(vm: MainViewModel, err: String, onExportLog: () -> Unit) {
     var showAttempts by remember { mutableStateOf(false) }
     StatusCard(Tone.WARN, "Няма връзка с автомобила", err) {
         vm.connectDiagnosis?.let { Text(it.tidy(), style = MaterialTheme.typography.bodyMedium) }
-        if (vm.overview.vin == null) {
-            VinInlineEntry(vm, "Въведете VIN, за да се разпознае колата (марка, модел, години) и да се опита подходящата връзка:")
-        }
         PrimaryButton("Опитай отново", onClick = { vm.retryVehicle() }, enabled = vm.busy == null, icon = Icons.Filled.Refresh, modifier = Modifier.fillMaxWidth())
+        if (vm.overview.vin == null) {
+            VinInlineEntry(
+                vm,
+                if (vm.vinChoices.isEmpty()) "Коя е колата? Въведете VIN — така се знаят марката, моделът и коя връзка да се опита първо:"
+                else "Коя е колата? Въведете VIN или я изберете от гаража — така се знаят марката, моделът и коя връзка да се опита първо:",
+            )
+        }
         SecondaryButton(
             "Директна връзка (стари коли, K-line)",
             onClick = { vm.open(Screen.MODULES); vm.scanKLine() },
@@ -298,7 +302,16 @@ private fun VehicleCard(vm: MainViewModel, onEditVin: () -> Unit, onEditCar: () 
         OnlineBusyNote(vm)
         if (o.vin == null && vm.vehicleReady && vm.busy == null) {
             KeyValue("VIN", "не е намерен")
-            VinInlineEntry(vm, "Колата не съобщи VIN. Въведете го, за да се разпознае — има го на стикер в рамката на вратата и в талона:")
+            VinInlineEntry(
+                vm,
+                if (vm.vinChoices.isEmpty()) "Колата не съобщи VIN. Въведете го, за да се разпознае — има го на стикер в рамката на вратата и в талона:"
+                else "Колата не съобщи VIN. Въведете го или изберете колата от гаража:",
+            )
+        }
+        // Given by hand, or left from the car before the link dropped: it may be another one.
+        if (o.vin != null && vm.busy == null && (o.vinManual || vm.vehicleError != null)) {
+            if (!o.vinManual) Hint("Това е последната свързана кола. Ако адаптерът вече е в друга, изберете я:")
+            LinkButton("Избери друга кола", onClick = { vm.chooseAnotherCar() }, icon = Icons.Filled.DirectionsCar)
         }
         CardDivider()
         Row(
@@ -326,11 +339,8 @@ private fun VehicleCard(vm: MainViewModel, onEditVin: () -> Unit, onEditCar: () 
 private fun vehicleSubtitle(vm: MainViewModel): List<String> {
     if (!vm.vehicleReady && vm.overview.vin == null) return listOf(if (vm.conn is ConnState.Reconnecting) "Връзката се възстановява…" else "Колата още не отговаря")
     val v = vm.vehicle
-    val name = if (vm.car?.title != null) vehicleTitle(v) else null
-    val model = v.model?.takeIf { it.probable }?.let { fieldText(it) }
     val year = v.year?.value?.toString() ?: v.modelYears
-    return listOf(listOfNotNull(name, model), listOfNotNull(year, v.engine?.value))
-        .map { it.joinToString(" · ") }.filter { it.isNotBlank() }
+    return listOfNotNull(carModelLine(vm.car, v), listOfNotNull(year, v.engine?.value).joinToString(" · ").ifBlank { null })
 }
 
 @Composable

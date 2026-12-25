@@ -146,5 +146,11 @@ fun EditVehicleDialog(v: VehicleIdentity, user: UserVehicle, title: String?, onS
     )
 }
 
+/** Under the name: make and model when the car has a title of its own, and the model when it is only probable. */
+fun carModelLine(c: CarRecord?, v: VehicleIdentity): String? = listOfNotNull(
+    if (c?.title != null) vehicleTitle(v) else null,
+    v.model?.takeIf { it.probable }?.let { fieldText(it) },
+).joinToString(" · ").ifBlank { null }
+
 /** The car's name: the user's own title, else make and model. */
 fun carTitle(c: CarRecord?, v: VehicleIdentity): String? = c?.title ?: vehicleTitle(v)

@@ -105,9 +105,12 @@ private fun RecordBar(vm: MainViewModel, actions: AppActions) {
     val l = vm.live
     val rec = l.recording
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PulseDot(if (rec != null) Palette.Bad else Palette.Primary, 7.dp)
+        PulseDot(if (l.silent) Palette.Warn else if (rec != null) Palette.Bad else Palette.Primary, 7.dp)
         Column(Modifier.weight(1f)) {
-            if (rec != null) {
+            if (l.silent) {
+                Text("Колата не отговаря".tidy(), style = MaterialTheme.typography.titleSmall, color = Palette.Warn)
+                Hint("Проверете контакта. Стойностите ще продължат сами.")
+            } else if (rec != null) {
                 Text("Записва се ${clockText(rec.lengthMs)}".tidy(), style = MaterialTheme.typography.titleSmall)
                 Hint("Реда: ${rec.count}")
             } else {

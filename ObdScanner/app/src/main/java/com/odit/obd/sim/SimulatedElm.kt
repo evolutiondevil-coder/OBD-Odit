@@ -40,6 +40,9 @@ class SimulatedElm(
     private val latencyMs: Long = 0,
 ) : ObdTransport {
 
+    /** With the ignition off no control unit answers; the adapter itself still does. */
+    @Volatile var ignition = true
+
     /** Requests to the car so far (for tests). */
     val requests = mutableListOf<String>()
 
@@ -464,6 +467,10 @@ class SimulatedElm(
     // -------------------------------------------------------------------- car
 
     private fun obd(req: IntArray): List<String> {
+        if (!ignition) {
+            detected = false
+            return listOf(if (carProtocol in "345") "BUS INIT: ...ERROR" else "NO DATA")
+        }
         if (isOldCar) return oldCar(req)
         val prefix = mutableListOf<String>()
         if (!detected) {

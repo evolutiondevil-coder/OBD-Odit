@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.odit.obd.bt.TransportException
+import com.odit.obd.elm.ElmTimeoutException
 import com.odit.obd.obd.LiveReader
 import com.odit.obd.obd.ObdSession
 import com.odit.obd.obd.PidDef
@@ -106,6 +107,10 @@ class LiveData(
     var error by mutableStateOf<String?>(null)
         private set
 
+    /** The car stopped answering (ignition off): the loop only asks now and then whether it is back. */
+    var silent by mutableStateOf(false)
+        private set
+
     /** Values read per second, over the last few seconds. */
     var rate by mutableStateOf<Double?>(null)
         private set
@@ -171,8 +176,9 @@ class LiveData(
                 continue
             }
             val round = HashMap<Int, Double?>()
+            var answers = true
             try {
-                reader.read(pins) { pid, data ->
+                answers = reader.read(pins) { pid, data ->
                     val def = Pids.all[pid] ?: return@read
                     val v = data?.let { def.decode(it) }
                     round[pid] = v
@@ -184,15 +190,39 @@ class LiveData(
                 throw e
             } catch (e: TransportException) {
                 throw e
+            } catch (_: ElmTimeoutException) {
+                answers = reader.awake()
             } catch (_: Exception) {
                 // A single failed read is not fatal; keep polling.
             }
             val now = clock()
+            if (!answers) {
+                for (pid in pins) Pids.all[pid]?.let { seriesOf(it).add(now, null) }
+                times.clear()
+                waitForCar(s, reader)
+                continue
+            }
             while (times.isNotEmpty() && now - times.first() > RATE_MS) times.removeFirst()
             rate = if (times.size > 1) times.size * 1000.0 / (now - times.first()).coerceAtLeast(200) else null
             recording?.add(now, round)
             // Nothing answers (ignition off): do not hammer the car.
             delay(if (round.values.any { it != null }) 20 else 700)
+        }
+    }
+
+    /** The car is silent: one short question now and then until it answers, then the values go on by themselves. */
+    private suspend fun waitForCar(s: ObdSession, reader: LiveReader) {
+        rate = null
+        silent = true
+        s.note("данни на живо: колата не отговаря (изключен контакт?) — чакам я")
+        try {
+            do {
+                delay(SILENT_POLL_MS)
+                while (adapterTaken()) delay(300)
+            } while (!reader.awake())
+            s.note("данни на живо: колата отговаря отново")
+        } finally {
+            silent = false
         }
     }
 
@@ -227,5 +257,6 @@ class LiveData(
 
     private companion object {
         const val RATE_MS = 4_000L
+        const val SILENT_POLL_MS = 1_500L
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.odit.obd.ui.tidy
+import org.junit.After
 import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.runner.RunWith
@@ -44,6 +45,12 @@ abstract class UiTest {
     protected fun tab(name: String) {
         compose.onNodeWithTag("tab_$name").performClick()
         pump()
+    }
+
+    /** The files of the app outlive a test: the next one starts with an empty garage. */
+    @After
+    fun emptyGarage() {
+        File(vm.getApplication<android.app.Application>().filesDir, "garage").listFiles().orEmpty().forEach { it.delete() }
     }
 
     protected fun shown(text: String) = compose.onAllNodesWithText(text.tidy(), substring = true).fetchSemanticsNodes().isNotEmpty()

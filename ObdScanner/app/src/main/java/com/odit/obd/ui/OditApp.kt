@@ -58,6 +58,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,9 +67,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -76,6 +79,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.odit.obd.garage.ServiceLevel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the screens ask of the phone: Bluetooth, sharing, the browser, the installer. */
 class AppActions(
@@ -114,10 +120,18 @@ private const val FADE_IN = 220
 @Composable
 fun OditApp(vm: MainViewModel, actions: AppActions) {
     val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(vm.message) {
-        val m = vm.message ?: return@LaunchedEffect
-        vm.message = null
-        snackbar.showSnackbar(m.tidy())
+    val a11y = LocalAccessibilityManager.current
+    // Not keyed on the message: emptying it would end this very effect, and the message with it (until
+    // version 3.0.1 no message stayed for longer than a frame).
+    LaunchedEffect(Unit) {
+        snapshotFlow { vm.message }.filterNotNull().collectLatest { m ->
+            // Long enough to read; people who asked the phone for more time get it.
+            val ms = 2_500L + 55L * m.length
+            vm.message = null
+            withTimeoutOrNull(a11y?.calculateRecommendedTimeoutMillis(ms, containsText = true) ?: ms) {
+                snackbar.showSnackbar(m.tidy(), duration = SnackbarDuration.Indefinite)
+            }
+        }
     }
 
     // Keep the screen on while connected to a car.

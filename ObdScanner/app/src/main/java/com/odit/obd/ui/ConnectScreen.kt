@@ -45,8 +45,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -74,9 +72,7 @@ fun ConnectScreen(vm: MainViewModel, snackbar: SnackbarHostState, withBluetooth:
 
     Scaffold(
         containerColor = Color.Transparent,
-        snackbarHost = {
-            SnackbarHost(snackbar) { Snackbar(it, shape = RoundedCornerShape(18.dp), containerColor = Palette.SurfaceHigh, contentColor = Palette.Text) }
-        },
+        snackbarHost = { MessageHost(snackbar) },
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),

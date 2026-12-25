@@ -405,6 +405,94 @@ class ObdSessionTest {
         assertEquals(listOf("0105", "0104"), sim.requests)
     }
 
+    /**
+     * Ignition switched off while live data runs (real Clio IV log): that is not a car without joint
+     * requests. The round stops at once, and when the car is back the fast way goes on.
+     */
+    @Test
+    fun ignitionOffIsNotTakenForAnUnsupportedRequest() = runBlocking {
+        for (protocol in listOf('6', '3')) {
+            val (s, sim) = liveOn(SimulatedElm(protocol))
+            val reader = LiveReader(s)
+            val pids = listOf(0x0C, 0x0D, 0x05, 0x04, 0x11, 0x0F, 0x42, 0x0B)
+            readAll(reader, pids)
+            sim.requests.clear()
+            readAll(reader, pids)
+            val usual = sim.requests.toList()
+
+            sim.ignition = false
+            sim.requests.clear()
+            assertFalse(reader.read(pids) { _, _ -> })
+            assertTrue("$protocol: ${sim.requests}", sim.requests.size <= 5)
+            assertFalse(reader.awake())
+
+            sim.ignition = true
+            assertTrue(reader.awake())
+            sim.requests.clear()
+            assertTrue(reader.read(pids) { _, _ -> })
+            assertEquals(usual, sim.requests)
+        }
+    }
+
+    /** A value the car lacks is asked about once ("is the car there?"), not in every round. */
+    @Test
+    fun missingValueDoesNotSlowTheOthersDown() = runBlocking {
+        val (s, sim) = liveOn(SimulatedElm('6'))
+        val reader = LiveReader(s)
+        val pids = listOf(0x0C, 0x05, 0x5E) // 5E: fuel rate, which this car does not have
+        assertNull(readAll(reader, pids)[0x5E])
+        sim.requests.clear()
+        val v = readAll(reader, pids)
+        assertEquals(88.0, v[0x05]!!, 0.01)
+        assertTrue(sim.requests.none { it == "0100" })
+    }
+
+    /** "02 02 -> 00 00" means that nothing is stored: no point in asking for the other values. */
+    @Test
+    fun withoutAFreezeFrameNothingMoreIsAsked() = runBlocking {
+        val (s, sim) = connected()
+        sim.engineStored.clear()
+        sim.requests.clear()
+        assertNull(s.freezeFrame())
+        assertEquals(listOf("020000", "020200"), sim.requests)
+    }
+
+    @Test
+    fun silentCarIsNotACarWithoutFreezeFrame() = runBlocking {
+        val (s, sim) = connected()
+        sim.ignition = false
+        val e = runCatching { s.freezeFrame() }.exceptionOrNull()
+        assertEquals(ObdSession.CAR_SILENT, e?.message)
+        sim.ignition = true
+        assertNotNull(s.freezeFrame())
+    }
+
+    /** Real Golf IV log: the first live value after a module scan needs a new wake-up, about 5 s. */
+    @Test
+    fun liveValueOnKLineWaitsForANewWakeUp() = kotlinx.coroutines.test.runTest {
+        val t = ManualTransport()
+        val s = ObdSession(Elm327(t, CommLog()), CommLog())
+        val answers = launch {
+            var seen = 0
+            while (true) {
+                if (t.written.size > seen) {
+                    val cmd = t.written[seen++].trim()
+                    when {
+                        cmd == "010C" -> { delay(5_000); t.answer("BUS INIT: OK\r48 6B 10 41 0C 0B B8 13 \r\r>") }
+                        cmd == "0100" && t.written.none { it.startsWith("ATSP3") } -> t.answer("UNABLE TO CONNECT\r\r>")
+                        cmd == "0100" -> t.answer("48 6B 10 41 00 BE 3E B8 11 FA \r\r>")
+                        else -> t.answer("OK\r\r>")
+                    }
+                }
+                delay(5)
+            }
+        }
+        s.connectVehicle(ObdProtocol.ISO_9141) {}
+        assertEquals(750.0, s.readPid(0x0C)!!, 0.1)
+        assertEquals(1, s.liveRequest("010C").positive(0x01).size)
+        answers.cancelAndJoin()
+    }
+
     @Test
     fun liveValuesOnKLineSayHowManyAnswersToExpect() = runBlocking {
         val (s, sim) = liveOn(SimulatedElm('3'))
